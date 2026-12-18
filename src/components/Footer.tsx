@@ -115,7 +115,17 @@ export const Footer: React.FC = () => {
 
         <div className="mt-10 flex flex-col gap-3 border-t border-slate-200 pt-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:text-slate-400">
           <p>© {new Date().getFullYear()} {BUSINESS_INFO.legalName}. All rights reserved.</p>
-          <p>Quote-based biomedical portal for Indian hospitals · All times in IST</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>Quote-based biomedical portal for Indian hospitals · All times in IST</span>
+            <span aria-hidden="true">·</span>
+            <Link
+              to="/admin"
+              rel="nofollow"
+              className="hover:text-[#D9232D] transition-colors"
+            >
+              Team Login
+            </Link>
+          </div>
         </div>
       </div>
     </footer>

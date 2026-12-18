@@ -1,9 +1,14 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import multer from 'multer';
-import path from 'path';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { db, formatIstDateTime, initDatabase } from './server/db.ts';
+import { getClientIp } from './server/auth.ts';
+import { escapeHtml, sendEnquiryAcknowledgement, sendTransactionalEmail } from './server/email.ts';
+import { createAdminRouter } from './server/adminRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,20 +16,15 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Sliding-window in-memory IP rate limiter (max 6 submissions per 15 minutes per IP)
+// Initialize persistent SQLite schema, default templates, optional env Owner, and optional SEED_DEMO
+initDatabase();
+
+// Sliding-window in-memory IP rate limiter for public forms (max 6 submissions per 15 minutes per IP)
 const RATE_WINDOW_MS = 15 * 60 * 1000;
 const RATE_MAX_REQUESTS = 6;
 const rateBuckets = new Map<string, number[]>();
 
-function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.ip || req.socket.remoteAddress || 'unknown';
-}
-
-function isRateLimited(ip: string): boolean {
+function isPublicRateLimited(ip: string): boolean {
   const now = Date.now();
   const recent = (rateBuckets.get(ip) || []).filter((ts) => now - ts < RATE_WINDOW_MS);
   if (recent.length >= RATE_MAX_REQUESTS) {
@@ -86,122 +86,6 @@ function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 160;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-interface EmailDispatchOptions {
-  subject: string;
-  html: string;
-  replyTo?: string;
-  attachment?: {
-    filename: string;
-    contentBase64: string;
-    contentType: string;
-  };
-}
-
-async function sendLeadAlertEmail(opts: EmailDispatchOptions): Promise<{ sent: boolean; provider: string }> {
-  const toEmail = process.env.LEAD_ALERT_TO_EMAIL?.trim();
-  const fromEmail = process.env.LEAD_ALERT_FROM_EMAIL?.trim() || 'portal@sunmedx.com';
-  const brevoKey = process.env.BREVO_API_KEY?.trim();
-  const resendKey = process.env.RESEND_API_KEY?.trim();
-
-  if (!toEmail) {
-    return { sent: false, provider: 'none' };
-  }
-
-  if (brevoKey) {
-    const body: Record<string, unknown> = {
-      sender: { name: 'SunMedX Business Portal', email: fromEmail },
-      to: [{ email: toEmail }],
-      subject: opts.subject,
-      htmlContent: opts.html,
-    };
-    if (opts.replyTo) {
-      body.replyTo = { email: opts.replyTo };
-    }
-    if (opts.attachment) {
-      body.attachment = [
-        {
-          name: opts.attachment.filename,
-          content: opts.attachment.contentBase64,
-        },
-      ];
-    }
-
-    const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'api-key': brevoKey,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`Brevo API error (${resp.status}): ${errText.slice(0, 200)}`);
-    }
-    return { sent: true, provider: 'brevo' };
-  }
-
-  if (resendKey) {
-    const body: Record<string, unknown> = {
-      from: `SunMedX Business Portal <${fromEmail}>`,
-      to: [toEmail],
-      subject: opts.subject,
-      html: opts.html,
-    };
-    if (opts.replyTo) {
-      body.reply_to = opts.replyTo;
-    }
-    if (opts.attachment) {
-      body.attachments = [
-        {
-          filename: opts.attachment.filename,
-          content: opts.attachment.contentBase64,
-        },
-      ];
-    }
-
-    const resp = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`Resend API error (${resp.status}): ${errText.slice(0, 200)}`);
-    }
-    return { sent: true, provider: 'resend' };
-  }
-
-  return { sent: false, provider: 'unconfigured' };
-}
-
-function formatIstTimestamp(): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  }).format(new Date()) + ' IST';
-}
-
 async function createApp() {
   const app = express();
   app.set('trust proxy', true);
@@ -211,6 +95,10 @@ async function createApp() {
     res.json({ status: 'ok', service: 'sunmedx-portal' });
   });
 
+  // Mount private authenticated Admin API
+  app.use('/api/admin', createAdminRouter());
+
+  // Public Enquiry Submission
   app.post('/api/enquiries', (req: Request, res: Response) => {
     upload.single('attachment')(req, res, async (uploadErr: unknown) => {
       if (uploadErr) {
@@ -219,14 +107,13 @@ async function createApp() {
       }
 
       try {
-        // Honeypot check (bots typically populate hidden fields)
         const honeypot = cleanStr(req.body?.websiteUrl, 120);
         if (honeypot.length > 0) {
           return res.status(400).json({ ok: false, error: 'Submission rejected.' });
         }
 
         const ip = getClientIp(req);
-        if (isRateLimited(ip)) {
+        if (isPublicRateLimited(ip)) {
           return res.status(429).json({
             ok: false,
             error: 'Too many requests from this network. Please wait a few minutes before submitting again.',
@@ -238,14 +125,15 @@ async function createApp() {
         const role = cleanStr(req.body?.role, 100);
         const phone = cleanStr(req.body?.phone, 30);
         const email = cleanStr(req.body?.email, 160);
-        const enquiryType = cleanStr(req.body?.enquiryType, 40);
+        const rawEnquiryType = cleanStr(req.body?.enquiryType, 40);
         const deviceMake = cleanStr(req.body?.deviceMake, 120);
         const modelAndQuantity = cleanStr(req.body?.modelAndQuantity, 200);
         const requiredByDate = cleanStr(req.body?.requiredByDate, 20);
         const deliveryCity = cleanStr(req.body?.deliveryCity, 100);
         const message = cleanStr(req.body?.message, 2500);
         const sourcePage = cleanStr(req.body?.sourcePage, 80) || 'Portal';
-        const referenceId = cleanStr(req.body?.referenceId, 40) || `SMX-${Date.now().toString(36).toUpperCase()}`;
+        const referenceId =
+          cleanStr(req.body?.referenceId, 40) || `SMX-${Date.now().toString(36).toUpperCase()}`;
 
         if (hospital.length < 2) {
           return res.status(400).json({ ok: false, error: 'Please enter the hospital or clinic name.' });
@@ -259,19 +147,66 @@ async function createApp() {
         if (!isValidEmail(email)) {
           return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
         }
-        if (!ALLOWED_ENQUIRY_TYPES.has(enquiryType)) {
+        if (!ALLOWED_ENQUIRY_TYPES.has(rawEnquiryType)) {
           return res.status(400).json({ ok: false, error: 'Please select a valid enquiry type.' });
         }
+
+        // Tag Contact page submissions with type "General" unless explicitly booked as CMMS demo
+        const storedEnquiryType =
+          sourcePage === 'Contact' && rawEnquiryType !== 'CMMS demo' ? 'General' : rawEnquiryType;
 
         const file = req.file;
         const safeFilename = file ? path.basename(file.originalname).slice(0, 180) : '';
 
-        const html = `
+        // Duplicate detection by email or last 10 digits of phone
+        const normalizedPhone = phone.replace(/\D/g, '').slice(-10);
+        const dupRow = db
+          .prepare(
+            `SELECT id FROM leads
+             WHERE stage != 'Archived'
+               AND (LOWER(email) = LOWER(?) OR (LENGTH(?) >= 7 AND phone LIKE ?))
+             ORDER BY created_at DESC LIMIT 1`
+          )
+          .get(email, normalizedPhone, `%${normalizedPhone}`) as { id: string } | undefined;
+
+        const now = new Date().toISOString();
+        db.prepare(`
+          INSERT INTO leads (
+            id, hospital, contact_name, role, phone, email, enquiry_type, device_make,
+            model_and_quantity, required_by_date, delivery_city, message, attachment_name,
+            attachment_mime, attachment_data, source_page, stage, duplicate_of_id,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New', ?, ?, ?)
+        `).run(
+          referenceId,
+          hospital,
+          contactName,
+          role,
+          phone,
+          email,
+          storedEnquiryType,
+          deviceMake,
+          modelAndQuantity,
+          requiredByDate,
+          deliveryCity,
+          message,
+          safeFilename,
+          file?.mimetype || '',
+          file ? file.buffer : null,
+          sourcePage,
+          dupRow?.id || '',
+          now,
+          now
+        );
+
+        // 1. Send alert email to LEAD_ALERT_TO_EMAIL
+        const alertTo = process.env.LEAD_ALERT_TO_EMAIL?.trim() || '';
+        const alertHtml = `
           <div style="font-family: Arial, sans-serif; color: #0f172a; max-width: 640px;">
             <h2 style="color: #1F1F6B; margin-bottom: 8px;">New SunMedX Portal Enquiry (${escapeHtml(referenceId)})</h2>
-            <p style="color: #475569; margin-top: 0;">Received at ${escapeHtml(formatIstTimestamp())} from <strong>${escapeHtml(sourcePage)}</strong></p>
+            <p style="color: #475569; margin-top: 0;">Received at ${escapeHtml(formatIstDateTime())} from <strong>${escapeHtml(sourcePage)}</strong>${dupRow ? ` · <strong>Possible duplicate of ${escapeHtml(dupRow.id)}</strong>` : ''}</p>
             <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
-              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Enquiry Type</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(enquiryType)}</td></tr>
+              <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Enquiry Type</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(storedEnquiryType)}</td></tr>
               <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Hospital</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(hospital)}</td></tr>
               <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Contact Name</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(contactName)}</td></tr>
               <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Role</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(role || '-')}</td></tr>
@@ -290,37 +225,53 @@ async function createApp() {
           </div>
         `;
 
-        let emailResult = { sent: false, provider: 'none' };
-        try {
-          emailResult = await sendLeadAlertEmail({
-            subject: `[SunMedX Enquiry] ${enquiryType} - ${hospital} (${referenceId})`,
-            html,
-            replyTo: email,
-            attachment: file
-              ? {
-                  filename: safeFilename,
-                  contentBase64: file.buffer.toString('base64'),
-                  contentType: file.mimetype,
-                }
-              : undefined,
-          });
-        } catch (mailError) {
-          console.error('Lead email alert failed:', mailError);
+        let alertResult = { sent: false, provider: 'none' };
+        if (alertTo) {
+          try {
+            alertResult = await sendTransactionalEmail({
+              to: alertTo,
+              subject: `[SunMedX Enquiry] ${storedEnquiryType} - ${hospital} (${referenceId})`,
+              html: alertHtml,
+              replyTo: email,
+              attachment: file
+                ? {
+                    filename: safeFilename,
+                    contentBase64: file.buffer.toString('base64'),
+                    contentType: file.mimetype,
+                  }
+                : undefined,
+            });
+          } catch (mailError) {
+            console.error('Lead alert email failed:', mailError);
+          }
         }
+
+        // 2. Send acknowledgement email to submitter & log it on the lead
+        await sendEnquiryAcknowledgement({
+          id: referenceId,
+          hospital,
+          contactName,
+          email,
+          enquiryType: storedEnquiryType,
+          modelAndQuantity,
+        });
 
         return res.json({
           ok: true,
           referenceId,
           attachmentName: safeFilename,
-          emailDispatched: emailResult.sent,
+          emailDispatched: alertResult.sent,
         });
       } catch (err) {
         console.error('Enquiry route error:', err);
-        return res.status(500).json({ ok: false, error: 'Unable to process your enquiry right now. Please try again.' });
+        return res
+          .status(500)
+          .json({ ok: false, error: 'Unable to process your enquiry right now. Please try again.' });
       }
     });
   });
 
+  // Public Coming Soon Waitlist Submission
   app.post('/api/waitlist', async (req: Request, res: Response) => {
     try {
       const honeypot = cleanStr(req.body?.websiteUrl, 120);
@@ -329,7 +280,7 @@ async function createApp() {
       }
 
       const ip = getClientIp(req);
-      if (isRateLimited(ip)) {
+      if (isPublicRateLimited(ip)) {
         return res.status(429).json({
           ok: false,
           error: 'Too many requests from this network. Please wait a few minutes before submitting again.',
@@ -348,13 +299,22 @@ async function createApp() {
         return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
       }
       if (modules.length === 0) {
-        return res.status(400).json({ ok: false, error: 'Select at least one upcoming offering to be notified about.' });
+        return res
+          .status(400)
+          .json({ ok: false, error: 'Select at least one upcoming offering to be notified about.' });
       }
 
+      const id = `WL-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      db.prepare(`
+        INSERT INTO waitlist_signups (id, email, hospital, modules_json, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(id, email, hospital, JSON.stringify(modules), new Date().toISOString());
+
+      const alertTo = process.env.LEAD_ALERT_TO_EMAIL?.trim() || '';
       const html = `
         <div style="font-family: Arial, sans-serif; color: #0f172a; max-width: 600px;">
           <h2 style="color: #1F1F6B;">SunMedX Coming Soon Notification Signup</h2>
-          <p>Received at ${escapeHtml(formatIstTimestamp())}</p>
+          <p>Received at ${escapeHtml(formatIstDateTime())}</p>
           <p><strong>Email:</strong> ${escapeHtml(email)}</p>
           <p><strong>Hospital / Clinic:</strong> ${escapeHtml(hospital || '-')}</p>
           <p><strong>Selected modules:</strong></p>
@@ -363,14 +323,17 @@ async function createApp() {
       `;
 
       let emailResult = { sent: false, provider: 'none' };
-      try {
-        emailResult = await sendLeadAlertEmail({
-          subject: `[SunMedX Waitlist] ${email}`,
-          html,
-          replyTo: email,
-        });
-      } catch (mailError) {
-        console.error('Waitlist email alert failed:', mailError);
+      if (alertTo) {
+        try {
+          emailResult = await sendTransactionalEmail({
+            to: alertTo,
+            subject: `[SunMedX Waitlist] ${email}`,
+            html,
+            replyTo: email,
+          });
+        } catch (mailError) {
+          console.error('Waitlist email alert failed:', mailError);
+        }
       }
 
       return res.json({
