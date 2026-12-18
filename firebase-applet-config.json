@@ -1,8 +1,7 @@
 {
   "projectId": "gen-lang-client-0652346751",
   "appId": "1:863819771392:web:9559bb9fb6a3314cc0b2e5",
-  "apiKey": "AIzaSyBvStECZoY_LL0j-D1IraKpgbDcAu5--Ac",
-  "authDomain": "gen-lang-client-0652346751.firebaseapp.com",
+   "authDomain": "gen-lang-client-0652346751.firebaseapp.com",
   "firestoreDatabaseId": "ai-studio-1b54479d-0a4f-4883-ae55-c2efe61216fe",
   "storageBucket": "gen-lang-client-0652346751.firebasestorage.app",
   "messagingSenderId": "863819771392",
