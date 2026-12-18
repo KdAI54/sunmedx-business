@@ -1532,6 +1532,34 @@ export function createAdminRouter() {
     return res.json({ ok: true });
   });
 
+  router.post('/users/:id/unlock', requireOwnerRole, (req: AuthenticatedRequest, res: Response) => {
+    const actor = req.adminUser!;
+    const id = cleanStr(req.params.id, 60);
+    const existing = db.prepare('SELECT id, email FROM admin_users WHERE id = ?').get(id) as
+      | { id: string; email: string }
+      | undefined;
+
+    if (!existing) {
+      return res.status(404).json({ ok: false, error: 'User not found.' });
+    }
+
+    db.prepare('DELETE FROM login_attempts WHERE attempt_key = ?').run(
+      `email:${existing.email.toLowerCase()}`
+    );
+
+    writeAuditLog({
+      actorId: actor.id,
+      actorEmail: actor.email,
+      actorName: actor.name,
+      action: 'USER_UNLOCKED',
+      targetType: 'admin_user',
+      targetId: id,
+      details: `Cleared login lockout for ${existing.email}`,
+    });
+
+    return res.json({ ok: true });
+  });
+
   router.get('/audit-logs', requireOwnerRole, (_req: AuthenticatedRequest, res: Response) => {
     const logs = db
       .prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200')
@@ -1539,20 +1567,38 @@ export function createAdminRouter() {
     return res.json({ ok: true, logs });
   });
 
-  // 13. Settings / Portal Status (never leaks secrets)
+  // 13. Settings / Portal Status (never leaks secrets — booleans only)
   router.get('/settings', (_req: AuthenticatedRequest, res: Response) => {
+    const isSet = (name: string) => Boolean(process.env[name]?.trim());
     return res.json({
       ok: true,
       config: {
-        emailProvider: process.env.BREVO_API_KEY?.trim()
+        emailProvider: isSet('BREVO_API_KEY')
           ? 'Brevo'
-          : process.env.RESEND_API_KEY?.trim()
+          : isSet('RESEND_API_KEY')
           ? 'Resend'
           : 'Not configured',
-        leadAlertConfigured: Boolean(process.env.LEAD_ALERT_TO_EMAIL?.trim()),
+        leadAlertConfigured: isSet('LEAD_ALERT_TO_EMAIL'),
         demoSeedingEnabled: process.env.SEED_DEMO === 'true',
         sessionTimeoutHours: 8,
         lockoutPolicy: '5 failed attempts = 15 minutes lockout',
+        envStatus: {
+          ADMIN_EMAIL: isSet('ADMIN_EMAIL'),
+          ADMIN_PASSWORD: isSet('ADMIN_PASSWORD'),
+          SESSION_SECRET: isSet('SESSION_SECRET'),
+          BREVO_API_KEY: isSet('BREVO_API_KEY'),
+          RESEND_API_KEY: isSet('RESEND_API_KEY'),
+          LEAD_ALERT_TO_EMAIL: isSet('LEAD_ALERT_TO_EMAIL'),
+          LEAD_ALERT_FROM_EMAIL: isSet('LEAD_ALERT_FROM_EMAIL'),
+          SEED_DEMO: isSet('SEED_DEMO'),
+          VITE_FIREBASE_API_KEY: isSet('VITE_FIREBASE_API_KEY'),
+          VITE_FIREBASE_AUTH_DOMAIN: isSet('VITE_FIREBASE_AUTH_DOMAIN'),
+          VITE_FIREBASE_PROJECT_ID: isSet('VITE_FIREBASE_PROJECT_ID'),
+          VITE_FIREBASE_STORAGE_BUCKET: isSet('VITE_FIREBASE_STORAGE_BUCKET'),
+          VITE_FIREBASE_MESSAGING_SENDER_ID: isSet('VITE_FIREBASE_MESSAGING_SENDER_ID'),
+          VITE_FIREBASE_APP_ID: isSet('VITE_FIREBASE_APP_ID'),
+          VITE_FIREBASE_FIRESTORE_DATABASE_ID: isSet('VITE_FIREBASE_FIRESTORE_DATABASE_ID'),
+        },
       },
     });
   });

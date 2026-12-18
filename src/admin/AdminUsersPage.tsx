@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { adminFetch, formatIstDateTimeShort, type AdminRole } from './adminApi';
+import { PasswordInput } from './PasswordInput';
 
 interface UserRow {
   id: string;
@@ -103,6 +104,20 @@ export const AdminUsersPage: React.FC<{ currentUserId: string }> = ({ currentUse
     }
   }
 
+  async function unlockUser(u: UserRow) {
+    setError('');
+    setStatusMsg('');
+    try {
+      await adminFetch(`/api/admin/users/${encodeURIComponent(u.id)}/unlock`, {
+        method: 'POST',
+      });
+      setStatusMsg(`Unlocked login attempts for ${u.email}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to unlock account.');
+    }
+  }
+
   return (
     <div className="space-y-8">
       <div>
@@ -156,14 +171,13 @@ export const AdminUsersPage: React.FC<{ currentUserId: string }> = ({ currentUse
             <option value="Team">Team (Leads &amp; Quotes only)</option>
             <option value="Owner">Owner (Full access)</option>
           </select>
-          <input
-            type="password"
+          <PasswordInput
             required
             minLength={10}
             placeholder="Temp password (min 10 chars)"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
           />
         </div>
         <button
@@ -211,16 +225,25 @@ export const AdminUsersPage: React.FC<{ currentUserId: string }> = ({ currentUse
                 <td className="px-4 py-3 font-mono text-xs text-slate-500">
                   {formatIstDateTimeShort(u.created_at)}
                 </td>
-                <td className="px-4 py-3 text-right">
-                  {u.id !== currentUserId && (
+                <td className="px-4 py-3 text-right whitespace-nowrap">
+                  <div className="inline-flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => toggleActive(u)}
+                      onClick={() => unlockUser(u)}
                       className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
                     >
-                      {u.is_active === 1 ? 'Deactivate' : 'Activate'}
+                      Unlock
                     </button>
-                  )}
+                    {u.id !== currentUserId && (
+                      <button
+                        type="button"
+                        onClick={() => toggleActive(u)}
+                        className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                      >
+                        {u.is_active === 1 ? 'Deactivate' : 'Activate'}
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}

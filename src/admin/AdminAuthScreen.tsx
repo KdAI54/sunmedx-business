@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { AlertCircle, Lock, ShieldCheck } from 'lucide-react';
 import { SunMedXLogo } from '../components/SunMedXLogo';
 import { adminFetch, type AdminUser } from './adminApi';
+import { PasswordInput } from './PasswordInput';
 
 interface AdminAuthScreenProps {
   mode: 'bootstrap' | 'login' | 'force_password_change';
@@ -139,9 +140,8 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 <label htmlFor="admin-password" className="block text-sm font-medium text-slate-800 dark:text-slate-200">
                   Password
                 </label>
-                <input
+                <PasswordInput
                   id="admin-password"
-                  type="password"
                   required
                   minLength={mode === 'bootstrap' ? 10 : 1}
                   autoComplete={mode === 'bootstrap' ? 'new-password' : 'current-password'}
@@ -160,9 +160,8 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 <label htmlFor="curr-pw" className="block text-sm font-medium text-slate-800 dark:text-slate-200">
                   Current Password
                 </label>
-                <input
+                <PasswordInput
                   id="curr-pw"
-                  type="password"
                   required
                   autoComplete="current-password"
                   value={currentPassword}
@@ -174,9 +173,8 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 <label htmlFor="new-pw" className="block text-sm font-medium text-slate-800 dark:text-slate-200">
                   New Password (min 10 characters)
                 </label>
-                <input
+                <PasswordInput
                   id="new-pw"
-                  type="password"
                   required
                   minLength={10}
                   autoComplete="new-password"
@@ -189,9 +187,8 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 <label htmlFor="confirm-pw" className="block text-sm font-medium text-slate-800 dark:text-slate-200">
                   Confirm New Password
                 </label>
-                <input
+                <PasswordInput
                   id="confirm-pw"
-                  type="password"
                   required
                   minLength={10}
                   autoComplete="new-password"
