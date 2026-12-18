@@ -1,0 +1,164 @@
+{
+  "entities": {
+    "Enquiry": {
+      "title": "Enquiry",
+      "description": "A biomedical engineering quote, demo, or consultancy request submitted via the SunMedX portal.",
+      "type": "object",
+      "properties": {
+        "referenceId": {
+          "type": "string",
+          "description": "Portal reference identifier",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "hospital": {
+          "type": "string",
+          "description": "Hospital or clinic name",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "contactName": {
+          "type": "string",
+          "description": "Name of the contact person",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Role of the contact person at the hospital",
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "description": "Phone or WhatsApp number",
+          "minLength": 6,
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Contact email address",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "enquiryType": {
+          "type": "string",
+          "enum": [
+            "Spares",
+            "Consumables",
+            "Equipment",
+            "AMC-CMC",
+            "Procurement advice",
+            "CMMS demo"
+          ],
+          "description": "Type of enquiry"
+        },
+        "deviceMake": {
+          "type": "string",
+          "description": "Equipment make or manufacturer",
+          "maxLength": 120
+        },
+        "modelAndQuantity": {
+          "type": "string",
+          "description": "Equipment model and requested quantity",
+          "maxLength": 200
+        },
+        "requiredByDate": {
+          "type": "string",
+          "description": "Required-by date in DD-MM-YYYY format",
+          "maxLength": 20
+        },
+        "deliveryCity": {
+          "type": "string",
+          "description": "Delivery city in India",
+          "maxLength": 100
+        },
+        "message": {
+          "type": "string",
+          "description": "Additional enquiry details",
+          "maxLength": 2500
+        },
+        "attachmentName": {
+          "type": "string",
+          "description": "Optional uploaded filename",
+          "maxLength": 200
+        },
+        "sourcePage": {
+          "type": "string",
+          "description": "Portal page where the enquiry originated",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of submission"
+        }
+      },
+      "required": [
+        "referenceId",
+        "hospital",
+        "contactName",
+        "role",
+        "phone",
+        "email",
+        "enquiryType",
+        "deviceMake",
+        "modelAndQuantity",
+        "requiredByDate",
+        "deliveryCity",
+        "message",
+        "attachmentName",
+        "sourcePage",
+        "createdAt"
+      ]
+    },
+    "WaitlistEntry": {
+      "title": "WaitlistEntry",
+      "description": "A Coming Soon notification subscription for upcoming SunMedX modules.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Subscriber email address",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "hospital": {
+          "type": "string",
+          "description": "Optional hospital or clinic name",
+          "maxLength": 160
+        },
+        "modules": {
+          "type": "array",
+          "description": "List of selected Coming Soon modules"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of subscription"
+        }
+      },
+      "required": [
+        "email",
+        "hospital",
+        "modules",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/enquiries/{enquiryId}": {
+      "schema": {
+        "$ref": "#/entities/Enquiry"
+      },
+      "description": "Lead and quote enquiries submitted by hospital biomedical engineering teams."
+    },
+    "/waitlist/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/WaitlistEntry"
+      },
+      "description": "Notification subscriptions for upcoming SunMedX portal modules."
+    }
+  }
+}

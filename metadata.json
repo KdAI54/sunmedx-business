@@ -1,0 +1,6 @@
+{
+  "name": "SunMedX Business Portal",
+  "description": "Digital solutions, spares, maintenance contracts and procurement advice for hospital biomedical engineering teams in India preparing for NABH 6th Edition.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

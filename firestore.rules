@@ -1,0 +1,124 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          || request.auth.token.email == 'gml87518@gmail.com'
+        );
+    }
+
+    function isValidEnquiry(data) {
+      return data.keys().hasAll([
+          'referenceId',
+          'hospital',
+          'contactName',
+          'role',
+          'phone',
+          'email',
+          'enquiryType',
+          'deviceMake',
+          'modelAndQuantity',
+          'requiredByDate',
+          'deliveryCity',
+          'message',
+          'attachmentName',
+          'sourcePage',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'referenceId',
+          'hospital',
+          'contactName',
+          'role',
+          'phone',
+          'email',
+          'enquiryType',
+          'deviceMake',
+          'modelAndQuantity',
+          'requiredByDate',
+          'deliveryCity',
+          'message',
+          'attachmentName',
+          'sourcePage',
+          'createdAt'
+        ])
+        && data.referenceId is string && data.referenceId.size() >= 4 && data.referenceId.size() <= 40
+        && data.hospital is string && data.hospital.size() >= 2 && data.hospital.size() <= 160
+        && data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 120
+        && data.role is string && data.role.size() <= 100
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 30
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.enquiryType in ['Spares', 'Consumables', 'Equipment', 'AMC-CMC', 'Procurement advice', 'CMMS demo']
+        && data.deviceMake is string && data.deviceMake.size() <= 120
+        && data.modelAndQuantity is string && data.modelAndQuantity.size() <= 200
+        && data.requiredByDate is string && data.requiredByDate.size() <= 20
+        && data.deliveryCity is string && data.deliveryCity.size() <= 100
+        && data.message is string && data.message.size() <= 2500
+        && data.attachmentName is string && data.attachmentName.size() <= 200
+        && data.sourcePage is string && data.sourcePage.size() <= 80
+        && data.createdAt == request.time;
+    }
+
+    function isValidWaitlistEntry(data) {
+      return data.keys().hasAll(['email', 'hospital', 'modules', 'createdAt'])
+        && data.keys().hasOnly(['email', 'hospital', 'modules', 'createdAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.hospital is string && data.hospital.size() <= 160
+        && data.modules is list
+        && data.modules.size() >= 1
+        && data.modules.size() <= 4
+        && data.modules[0] is string
+        && data.modules.hasOnly([
+          'Free NABH Equipment Readiness Checker',
+          'SunMedX Academy',
+          'SunMedX Lite',
+          'Contract & AMC Tracker'
+        ])
+        && data.createdAt == request.time;
+    }
+
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /enquiries/{enquiryId} {
+      allow create: if isValidId(enquiryId) && isValidEnquiry(incoming());
+      allow get: if isValidId(enquiryId) && isVerifiedAdmin();
+      allow list: if isVerifiedAdmin();
+      allow update, delete: if isValidId(enquiryId) && isVerifiedAdmin();
+    }
+
+    match /waitlist/{entryId} {
+      allow create: if isValidId(entryId) && isValidWaitlistEntry(incoming());
+      allow get: if isValidId(entryId) && isVerifiedAdmin();
+      allow list: if isVerifiedAdmin();
+      allow update, delete: if isValidId(entryId) && isVerifiedAdmin();
+    }
+  }
+}
