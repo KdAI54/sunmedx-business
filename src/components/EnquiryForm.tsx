@@ -119,26 +119,28 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
         ? apiJson.attachmentName.slice(0, 200)
         : attachment?.name.slice(0, 200) || '';
 
-      try {
-        await setDoc(doc(db, 'enquiries', referenceId), {
-          referenceId,
-          hospital: hospital.trim().slice(0, 160),
-          contactName: contactName.trim().slice(0, 120),
-          role: role.trim().slice(0, 100),
-          phone: phone.trim().slice(0, 30),
-          email: email.trim().slice(0, 160),
-          enquiryType,
-          deviceMake: deviceMake.trim().slice(0, 120),
-          modelAndQuantity: modelAndQuantity.trim().slice(0, 200),
-          requiredByDate: requiredByDate.trim().slice(0, 20),
-          deliveryCity: deliveryCity.trim().slice(0, 100),
-          message: message.trim().slice(0, 2500),
-          attachmentName,
-          sourcePage: sourcePage.slice(0, 80),
-          createdAt: serverTimestamp(),
-        });
-      } catch (fsErr) {
-        handleFirestoreError(fsErr, OperationType.CREATE, `enquiries/${referenceId}`);
+      if (db) {
+        try {
+          await setDoc(doc(db, 'enquiries', referenceId), {
+            referenceId,
+            hospital: hospital.trim().slice(0, 160),
+            contactName: contactName.trim().slice(0, 120),
+            role: role.trim().slice(0, 100),
+            phone: phone.trim().slice(0, 30),
+            email: email.trim().slice(0, 160),
+            enquiryType,
+            deviceMake: deviceMake.trim().slice(0, 120),
+            modelAndQuantity: modelAndQuantity.trim().slice(0, 200),
+            requiredByDate: requiredByDate.trim().slice(0, 20),
+            deliveryCity: deliveryCity.trim().slice(0, 100),
+            message: message.trim().slice(0, 2500),
+            attachmentName,
+            sourcePage: sourcePage.slice(0, 80),
+            createdAt: serverTimestamp(),
+          });
+        } catch (fsErr) {
+          handleFirestoreError(fsErr, OperationType.CREATE, `enquiries/${referenceId}`);
+        }
       }
 
       lastSubmitAt.current = Date.now();

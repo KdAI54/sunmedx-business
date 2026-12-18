@@ -96,15 +96,17 @@ export const ComingSoonPage: React.FC = () => {
         throw new Error(json.error || 'Could not save your notification preference.');
       }
 
-      try {
-        await setDoc(doc(db, 'waitlist', entryId), {
-          email: email.trim().slice(0, 160),
-          hospital: hospital.trim().slice(0, 160),
-          modules: selectedModules,
-          createdAt: serverTimestamp(),
-        });
-      } catch (fsErr) {
-        handleFirestoreError(fsErr, OperationType.CREATE, `waitlist/${entryId}`);
+      if (db) {
+        try {
+          await setDoc(doc(db, 'waitlist', entryId), {
+            email: email.trim().slice(0, 160),
+            hospital: hospital.trim().slice(0, 160),
+            modules: selectedModules,
+            createdAt: serverTimestamp(),
+          });
+        } catch (fsErr) {
+          handleFirestoreError(fsErr, OperationType.CREATE, `waitlist/${entryId}`);
+        }
       }
 
       setSuccessModules([...selectedModules]);
