@@ -12,6 +12,9 @@ import { AdminTemplatesPage } from './AdminTemplatesPage';
 import { AdminUsersPage } from './AdminUsersPage';
 import { AdminSettingsPage } from './AdminSettingsPage';
 import { LeadDetailDrawer } from './LeadDetailDrawer';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth, isFirebaseConfigured } from '../lib/firebase';
+import { resolveFirebaseAdminUser } from './firebaseAdminAdapter';
 
 export const AdminRouter: React.FC = () => {
   const [statusLoading, setStatusLoading] = useState(true);
@@ -19,6 +22,11 @@ export const AdminRouter: React.FC = () => {
   const [initialized, setInitialized] = useState(true);
   const [envConfigured, setEnvConfigured] = useState(false);
   const [user, setUser] = useState<AdminUser | null>(null);
+  const [accessDeniedInfo, setAccessDeniedInfo] = useState<{
+    email: string;
+    emailVerified: boolean;
+    pendingRequested: boolean;
+  } | null>(null);
   const [owners, setOwners] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [pendingFollowupsCount, setPendingFollowupsCount] = useState(0);
   const [activeLeadId, setActiveLeadId] = useState<string | null>(null);
@@ -69,6 +77,23 @@ export const AdminRouter: React.FC = () => {
     setStatusLoading(true);
     setBackendError('');
     try {
+      if (isFirebaseConfigured && auth) {
+        const resolved = await resolveFirebaseAdminUser(auth.currentUser);
+        setInitialized(true);
+        setEnvConfigured(true);
+        setUser(resolved.user);
+        setAccessDeniedInfo(
+          resolved.accessDenied
+            ? {
+                email: auth.currentUser?.email || '',
+                emailVerified: resolved.emailVerified,
+                pendingRequested: resolved.pendingRequested,
+              }
+            : null
+        );
+        return;
+      }
+
       const res = await adminFetch<{
         ok: true;
         initialized: boolean;
@@ -79,6 +104,7 @@ export const AdminRouter: React.FC = () => {
       setInitialized(Boolean(res.initialized));
       setEnvConfigured(Boolean(res.envConfigured));
       setUser(res.user);
+      setAccessDeniedInfo(null);
     } catch (err) {
       setUser(null);
       setBackendError(
@@ -92,6 +118,33 @@ export const AdminRouter: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (isFirebaseConfigured && auth) {
+      const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+        setStatusLoading(true);
+        setBackendError('');
+        try {
+          const resolved = await resolveFirebaseAdminUser(fbUser);
+          setInitialized(true);
+          setEnvConfigured(true);
+          setUser(resolved.user);
+          setAccessDeniedInfo(
+            resolved.accessDenied
+              ? {
+                  email: fbUser?.email || '',
+                  emailVerified: resolved.emailVerified,
+                  pendingRequested: resolved.pendingRequested,
+                }
+              : null
+          );
+        } catch (err) {
+          setUser(null);
+          setBackendError(err instanceof Error ? err.message : 'Unable to verify admin access.');
+        } finally {
+          setStatusLoading(false);
+        }
+      });
+      return unsubscribe;
+    }
     loadAuthStatus();
   }, [loadAuthStatus]);
 
@@ -152,6 +205,22 @@ export const AdminRouter: React.FC = () => {
     );
   }
 
+  if (!user && accessDeniedInfo) {
+    return (
+      <AdminAuthScreen
+        mode="access_denied"
+        signedInEmail={accessDeniedInfo.email}
+        emailVerified={accessDeniedInfo.emailVerified}
+        pendingRequested={accessDeniedInfo.pendingRequested}
+        onAuthenticated={(authenticatedUser) => {
+          setAccessDeniedInfo(null);
+          setUser(authenticatedUser);
+        }}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   if (!user) {
     const mode = !initialized && !envConfigured ? 'bootstrap' : 'login';
     return (
@@ -159,8 +228,10 @@ export const AdminRouter: React.FC = () => {
         mode={mode}
         onAuthenticated={(authenticatedUser) => {
           setInitialized(true);
+          setAccessDeniedInfo(null);
           setUser(authenticatedUser);
         }}
+        onAccessDenied={(info) => setAccessDeniedInfo(info)}
       />
     );
   }

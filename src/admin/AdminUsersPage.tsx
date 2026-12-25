@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { adminFetch, formatIstDateTimeShort, type AdminRole } from './adminApi';
 import { PasswordInput } from './PasswordInput';
+import { isFirebaseConfigured } from '../lib/firebase';
 
 interface UserRow {
   id: string;
@@ -9,6 +10,13 @@ interface UserRow {
   role: AdminRole;
   must_change_password: number;
   is_active: number;
+  created_at: string;
+}
+
+interface PendingRow {
+  id: string;
+  name: string;
+  email: string;
   created_at: string;
 }
 
@@ -25,12 +33,13 @@ interface AuditLogRow {
 
 export const AdminUsersPage: React.FC<{ currentUserId: string }> = ({ currentUserId }) => {
   const [users, setUsers] = useState<UserRow[]>([]);
+  const [pending, setPending] = useState<PendingRow[]>([]);
   const [logs, setLogs] = useState<AuditLogRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
 
-  // Create user form
+  // Create user form (server mode only)
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<AdminRole>('Team');
@@ -41,12 +50,21 @@ export const AdminUsersPage: React.FC<{ currentUserId: string }> = ({ currentUse
     setLoading(true);
     setError('');
     try {
-      const [uRes, lRes] = await Promise.all([
+      const promises: Promise<unknown>[] = [
         adminFetch<{ ok: true; users: UserRow[] }>('/api/admin/users'),
         adminFetch<{ ok: true; logs: AuditLogRow[] }>('/api/admin/audit-logs'),
-      ]);
+      ];
+      if (isFirebaseConfigured) {
+        promises.push(adminFetch<{ ok: true; pending: PendingRow[] }>('/api/admin/pending-access'));
+      }
+      const [uRes, lRes, pRes] = (await Promise.all(promises)) as [
+        { ok: true; users: UserRow[] },
+        { ok: true; logs: AuditLogRow[] },
+        { ok: true; pending: PendingRow[] } | undefined,
+      ];
       setUsers(uRes.users);
       setLogs(lRes.logs);
+      setPending(pRes?.pending || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load users.');
     } finally {
@@ -77,6 +95,33 @@ export const AdminUsersPage: React.FC<{ currentUserId: string }> = ({ currentUse
       setError(err instanceof Error ? err.message : 'Failed to create user.');
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function approvePending(p: PendingRow, grantRole: AdminRole) {
+    setError('');
+    setStatusMsg('');
+    try {
+      await adminFetch(`/api/admin/pending-access/${encodeURIComponent(p.id)}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({ role: grantRole }),
+      });
+      setStatusMsg(`Approved ${p.email} as ${grantRole}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to approve user.');
+    }
+  }
+
+  async function dismissPending(p: PendingRow) {
+    setError('');
+    try {
+      await adminFetch(`/api/admin/pending-access/${encodeURIComponent(p.id)}`, {
+        method: 'DELETE',
+      });
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to dismiss request.');
     }
   }
 
@@ -140,54 +185,116 @@ export const AdminUsersPage: React.FC<{ currentUserId: string }> = ({ currentUse
         </div>
       )}
 
-      {/* Create User Form */}
-      <form
-        onSubmit={handleCreateUser}
-        className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#121629]"
-      >
-        <h2 className="text-lg font-bold text-[#1F1F6B] dark:text-white">Add Team Member</h2>
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-4">
-          <input
-            type="text"
-            required
-            placeholder="Full Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-          />
-          <input
-            type="email"
-            required
-            placeholder="Email Address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-          />
-          <select
-            value={role}
-            onChange={(e) => setRole(e.target.value as AdminRole)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-          >
-            <option value="Team">Team (Leads &amp; Quotes only)</option>
-            <option value="Owner">Owner (Full access)</option>
-          </select>
-          <PasswordInput
-            required
-            minLength={10}
-            placeholder="Temp password (min 10 chars)"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={creating}
-          className="mt-4 inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#D9232D] px-5 text-xs font-semibold text-white hover:bg-[#B81C25]"
+      {/* Firebase mode: Approve pending team access requests */}
+      {isFirebaseConfigured ? (
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#121629]">
+          <h2 className="text-lg font-bold text-[#1F1F6B] dark:text-white">
+            Adding Team Members (Firebase Sign-In)
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            Have a team member open <span className="font-mono">/admin</span>, sign in with Google, and click <strong>Request Team Access</strong>. Their request appears below for one-click approval.
+          </p>
+
+          {pending.length > 0 && (
+            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                  <tr>
+                    <th className="px-4 py-2.5 font-semibold">Name</th>
+                    <th className="px-4 py-2.5 font-semibold">Email</th>
+                    <th className="px-4 py-2.5 font-semibold">Requested (IST)</th>
+                    <th className="px-4 py-2.5 text-right font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {pending.map((p) => (
+                    <tr key={p.id}>
+                      <td className="px-4 py-2.5 font-semibold">{p.name}</td>
+                      <td className="px-4 py-2.5">{p.email}</td>
+                      <td className="px-4 py-2.5 font-mono text-slate-500">
+                        {formatIstDateTimeShort(p.created_at)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => approvePending(p, 'Team')}
+                            className="rounded-lg bg-[#1F1F6B] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#171754]"
+                          >
+                            Approve Team
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => approvePending(p, 'Owner')}
+                            className="rounded-lg bg-[#D9232D] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#B81C25]"
+                          >
+                            Approve Owner
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => dismissPending(p)}
+                            className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : (
+        <form
+          onSubmit={handleCreateUser}
+          className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#121629]"
         >
-          {creating ? 'Creating...' : 'Create User'}
-        </button>
-      </form>
+          <h2 className="text-lg font-bold text-[#1F1F6B] dark:text-white">Add Team Member</h2>
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-4">
+            <input
+              type="text"
+              required
+              placeholder="Full Name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            />
+            <input
+              type="email"
+              required
+              placeholder="Email Address"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            />
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as AdminRole)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="Team">Team (Leads &amp; Quotes only)</option>
+              <option value="Owner">Owner (Full access)</option>
+            </select>
+            <PasswordInput
+              required
+              minLength={10}
+              placeholder="Temp password (min 10 chars)"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={creating}
+            className="mt-4 inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#D9232D] px-5 text-xs font-semibold text-white hover:bg-[#B81C25]"
+          >
+            {creating ? 'Creating...' : 'Create User'}
+          </button>
+        </form>
+      )}
 
       {/* Users Table */}
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#121629]">
@@ -227,13 +334,15 @@ export const AdminUsersPage: React.FC<{ currentUserId: string }> = ({ currentUse
                 </td>
                 <td className="px-4 py-3 text-right whitespace-nowrap">
                   <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => unlockUser(u)}
-                      className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                    >
-                      Unlock
-                    </button>
+                    {!isFirebaseConfigured && (
+                      <button
+                        type="button"
+                        onClick={() => unlockUser(u)}
+                        className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                      >
+                        Unlock
+                      </button>
+                    )}
                     {u.id !== currentUserId && (
                       <button
                         type="button"

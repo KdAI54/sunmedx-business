@@ -5,111 +5,29 @@
       "description": "A biomedical engineering quote, demo, or consultancy request submitted via the SunMedX portal.",
       "type": "object",
       "properties": {
-        "referenceId": {
-          "type": "string",
-          "description": "Portal reference identifier",
-          "minLength": 4,
-          "maxLength": 40
-        },
-        "hospital": {
-          "type": "string",
-          "description": "Hospital or clinic name",
-          "minLength": 2,
-          "maxLength": 160
-        },
-        "contactName": {
-          "type": "string",
-          "description": "Name of the contact person",
-          "minLength": 2,
-          "maxLength": 120
-        },
-        "role": {
-          "type": "string",
-          "description": "Role of the contact person at the hospital",
-          "maxLength": 100
-        },
-        "phone": {
-          "type": "string",
-          "description": "Phone or WhatsApp number",
-          "minLength": 6,
-          "maxLength": 30
-        },
-        "email": {
-          "type": "string",
-          "format": "email",
-          "description": "Contact email address",
-          "minLength": 5,
-          "maxLength": 160
-        },
+        "referenceId": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "hospital": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 30 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
         "enquiryType": {
           "type": "string",
-          "enum": [
-            "Spares",
-            "Consumables",
-            "Equipment",
-            "AMC-CMC",
-            "Procurement advice",
-            "CMMS demo"
-          ],
-          "description": "Type of enquiry"
+          "enum": ["Spares", "Consumables", "Equipment", "AMC-CMC", "Procurement advice", "CMMS demo"]
         },
-        "deviceMake": {
-          "type": "string",
-          "description": "Equipment make or manufacturer",
-          "maxLength": 120
-        },
-        "modelAndQuantity": {
-          "type": "string",
-          "description": "Equipment model and requested quantity",
-          "maxLength": 200
-        },
-        "requiredByDate": {
-          "type": "string",
-          "description": "Required-by date in DD-MM-YYYY format",
-          "maxLength": 20
-        },
-        "deliveryCity": {
-          "type": "string",
-          "description": "Delivery city in India",
-          "maxLength": 100
-        },
-        "message": {
-          "type": "string",
-          "description": "Additional enquiry details",
-          "maxLength": 2500
-        },
-        "attachmentName": {
-          "type": "string",
-          "description": "Optional uploaded filename",
-          "maxLength": 200
-        },
-        "sourcePage": {
-          "type": "string",
-          "description": "Portal page where the enquiry originated",
-          "maxLength": 80
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of submission"
-        }
+        "deviceMake": { "type": "string", "maxLength": 120 },
+        "modelAndQuantity": { "type": "string", "maxLength": 200 },
+        "requiredByDate": { "type": "string", "maxLength": 20 },
+        "deliveryCity": { "type": "string", "maxLength": 100 },
+        "message": { "type": "string", "maxLength": 2500 },
+        "attachmentName": { "type": "string", "maxLength": 200 },
+        "sourcePage": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "referenceId",
-        "hospital",
-        "contactName",
-        "role",
-        "phone",
-        "email",
-        "enquiryType",
-        "deviceMake",
-        "modelAndQuantity",
-        "requiredByDate",
-        "deliveryCity",
-        "message",
-        "attachmentName",
-        "sourcePage",
-        "createdAt"
+        "referenceId", "hospital", "contactName", "role", "phone", "email",
+        "enquiryType", "deviceMake", "modelAndQuantity", "requiredByDate",
+        "deliveryCity", "message", "attachmentName", "sourcePage", "createdAt"
       ]
     },
     "WaitlistEntry": {
@@ -117,48 +35,187 @@
       "description": "A Coming Soon notification subscription for upcoming SunMedX modules.",
       "type": "object",
       "properties": {
-        "email": {
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "hospital": { "type": "string", "maxLength": 160 },
+        "modules": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "hospital", "modules", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized SunMedX admin team member with Owner or Team role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["Owner", "Team"] },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "PendingAccess": {
+      "title": "PendingAccess",
+      "description": "Signed-in user awaiting Owner approval for admin access.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "createdAt"]
+    },
+    "LeadPipeline": {
+      "title": "LeadPipeline",
+      "description": "CRM pipeline state and metadata for an enquiry lead.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "stage": {
           "type": "string",
-          "format": "email",
-          "description": "Subscriber email address",
-          "minLength": 5,
-          "maxLength": 160
+          "enum": ["New", "Contacted", "Quote Sent", "Negotiation", "Won", "Lost", "Archived"]
         },
-        "hospital": {
-          "type": "string",
-          "description": "Optional hospital or clinic name",
-          "maxLength": 160
-        },
-        "modules": {
-          "type": "array",
-          "description": "List of selected Coming Soon modules"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of subscription"
-        }
+        "lostReason": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "quoteAmount": { "type": "number" },
+        "nextFollowupAt": { "type": "string", "maxLength": 60 },
+        "firstContactedAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "email",
-        "hospital",
-        "modules",
-        "createdAt"
+        "id", "stage", "lostReason", "ownerId", "ownerName",
+        "quoteAmount", "nextFollowupAt", "firstContactedAt", "updatedAt"
       ]
+    },
+    "LeadNote": {
+      "title": "LeadNote",
+      "description": "Internal team note attached to a lead.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["leadId", "authorId", "authorName", "body", "createdAt"]
+    },
+    "Quote": {
+      "title": "Quote",
+      "description": "Quotation record with line items, GST 18%, and validity date.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "hospital": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contactName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "deliveryCity": { "type": "string", "maxLength": 100 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "validityDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Draft", "Sent", "Accepted", "Rejected"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "leadId", "hospital", "contactName", "deliveryCity", "items",
+        "subtotal", "gstAmount", "totalAmount", "validityDate", "status",
+        "notes", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "Followup": {
+      "title": "Followup",
+      "description": "Scheduled follow-up reminder task for a lead.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "hospital": { "type": "string", "maxLength": 160 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "dueTime": { "type": "string", "maxLength": 10 },
+        "dueIso": { "type": "string", "maxLength": 40 },
+        "assignedTo": { "type": "string", "maxLength": 120 },
+        "reminderNote": { "type": "string", "maxLength": 400 },
+        "isDone": { "type": "boolean" },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "leadId", "hospital", "contactName", "phone", "title", "dueDate",
+        "dueTime", "dueIso", "assignedTo", "reminderNote", "isDone",
+        "completedAt", "createdBy", "createdAt"
+      ]
+    },
+    "EmailTemplate": {
+      "title": "EmailTemplate",
+      "description": "Editable email template for acknowledgement, quote follow-up, and thank you.",
+      "type": "object",
+      "properties": {
+        "templateKey": { "type": "string", "enum": ["acknowledgement", "quote_followup", "thank_you_won"] },
+        "name": { "type": "string", "maxLength": 100 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["templateKey", "name", "subject", "body", "updatedBy", "updatedAt"]
+    },
+    "EmailLog": {
+      "title": "EmailLog",
+      "description": "Audit history of emails sent or logged on a lead.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "toEmail": { "type": "string", "format": "email", "minLength": 5, "maxLength": 160 },
+        "templateKey": { "type": "string", "maxLength": 40 },
+        "subject": { "type": "string", "maxLength": 240 },
+        "bodyPreview": { "type": "string", "maxLength": 4000 },
+        "provider": { "type": "string", "maxLength": 80 },
+        "sentBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["leadId", "toEmail", "templateKey", "subject", "bodyPreview", "provider", "sentBy", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Security and activity audit log entry stamped with IST time.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 60 },
+        "targetType": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 60 },
+        "details": { "type": "string", "maxLength": 400 },
+        "istTime": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "actorName", "action", "targetType", "targetId", "details", "istTime", "createdAt"]
     }
   },
   "firestore": {
-    "/enquiries/{enquiryId}": {
-      "schema": {
-        "$ref": "#/entities/Enquiry"
-      },
-      "description": "Lead and quote enquiries submitted by hospital biomedical engineering teams."
-    },
-    "/waitlist/{entryId}": {
-      "schema": {
-        "$ref": "#/entities/WaitlistEntry"
-      },
-      "description": "Notification subscriptions for upcoming SunMedX portal modules."
-    }
+    "/enquiries/{enquiryId}": { "schema": { "$ref": "#/entities/Enquiry" }, "description": "Public hospital enquiries." },
+    "/waitlist/{entryId}": { "schema": { "$ref": "#/entities/WaitlistEntry" }, "description": "Public Coming Soon waitlist signups." },
+    "/adminUsers/{userId}": { "schema": { "$ref": "#/entities/AdminUser" }, "description": "Authorized admin accounts keyed by Firebase Auth UID." },
+    "/pendingAccess/{userId}": { "schema": { "$ref": "#/entities/PendingAccess" }, "description": "Users awaiting Owner approval." },
+    "/leads/{leadId}": { "schema": { "$ref": "#/entities/LeadPipeline" }, "description": "CRM stage and metadata per lead." },
+    "/leadNotes/{noteId}": { "schema": { "$ref": "#/entities/LeadNote" }, "description": "Team notes on leads." },
+    "/quotes/{quoteId}": { "schema": { "$ref": "#/entities/Quote" }, "description": "Quotes with line items and 18% GST." },
+    "/followups/{followupId}": { "schema": { "$ref": "#/entities/Followup" }, "description": "Follow-up reminder tasks." },
+    "/emailTemplates/{templateKey}": { "schema": { "$ref": "#/entities/EmailTemplate" }, "description": "Editable email templates." },
+    "/emailLogs/{logId}": { "schema": { "$ref": "#/entities/EmailLog" }, "description": "Sent/logged email history per lead." },
+    "/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Audit log records in IST." }
   }
 }

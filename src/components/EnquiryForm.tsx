@@ -86,38 +86,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
     const referenceId = generateReferenceId();
 
     try {
-      const formData = new FormData();
-      formData.append('referenceId', referenceId);
-      formData.append('hospital', hospital.trim().slice(0, 160));
-      formData.append('contactName', contactName.trim().slice(0, 120));
-      formData.append('role', role.trim().slice(0, 100));
-      formData.append('phone', phone.trim().slice(0, 30));
-      formData.append('email', email.trim().slice(0, 160));
-      formData.append('enquiryType', enquiryType);
-      formData.append('deviceMake', deviceMake.trim().slice(0, 120));
-      formData.append('modelAndQuantity', modelAndQuantity.trim().slice(0, 200));
-      formData.append('requiredByDate', requiredByDate.trim().slice(0, 20));
-      formData.append('deliveryCity', deliveryCity.trim().slice(0, 100));
-      formData.append('message', message.trim().slice(0, 2500));
-      formData.append('sourcePage', sourcePage.slice(0, 80));
-      formData.append('websiteUrl', websiteUrl);
-      if (attachment) {
-        formData.append('attachment', attachment);
-      }
-
-      const apiResp = await fetch('/api/enquiries', {
-        method: 'POST',
-        body: formData,
-      });
-
-      const apiJson = await apiResp.json().catch(() => ({}));
-      if (!apiResp.ok || !apiJson.ok) {
-        throw new Error(apiJson.error || 'Could not submit enquiry. Please check your details and try again.');
-      }
-
-      const attachmentName = typeof apiJson.attachmentName === 'string'
-        ? apiJson.attachmentName.slice(0, 200)
-        : attachment?.name.slice(0, 200) || '';
+      const attachmentName = attachment?.name.slice(0, 200) || '';
 
       if (db) {
         try {
@@ -140,6 +109,39 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
           });
         } catch (fsErr) {
           handleFirestoreError(fsErr, OperationType.CREATE, `enquiries/${referenceId}`);
+        }
+      }
+
+      const formData = new FormData();
+      formData.append('referenceId', referenceId);
+      formData.append('hospital', hospital.trim().slice(0, 160));
+      formData.append('contactName', contactName.trim().slice(0, 120));
+      formData.append('role', role.trim().slice(0, 100));
+      formData.append('phone', phone.trim().slice(0, 30));
+      formData.append('email', email.trim().slice(0, 160));
+      formData.append('enquiryType', enquiryType);
+      formData.append('deviceMake', deviceMake.trim().slice(0, 120));
+      formData.append('modelAndQuantity', modelAndQuantity.trim().slice(0, 200));
+      formData.append('requiredByDate', requiredByDate.trim().slice(0, 20));
+      formData.append('deliveryCity', deliveryCity.trim().slice(0, 100));
+      formData.append('message', message.trim().slice(0, 2500));
+      formData.append('sourcePage', sourcePage.slice(0, 80));
+      formData.append('websiteUrl', websiteUrl);
+      if (attachment) {
+        formData.append('attachment', attachment);
+      }
+
+      // Call server / Cloudflare Pages Function email relay best-effort
+      if (db) {
+        fetch('/api/enquiries', { method: 'POST', body: formData }).catch(() => {});
+      } else {
+        const apiResp = await fetch('/api/enquiries', {
+          method: 'POST',
+          body: formData,
+        });
+        const apiJson = await apiResp.json().catch(() => ({}));
+        if (!apiResp.ok || !apiJson.ok) {
+          throw new Error(apiJson.error || 'Could not submit enquiry. Please check your details and try again.');
         }
       }
 

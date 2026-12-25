@@ -395,13 +395,13 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                 </a>
 
                 {lead.attachment_name && (
-                  <a
-                    href={`/api/admin/leads/${encodeURIComponent(lead.id)}/attachment`}
-                    className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  <span
+                    className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    title="Attached filename recorded on enquiry"
                   >
-                    <Download className="h-4 w-4" />
+                    <Download className="h-4 w-4 text-slate-400" />
                     <span className="max-w-[180px] truncate">{lead.attachment_name}</span>
-                  </a>
+                  </span>
                 )}
               </div>
 

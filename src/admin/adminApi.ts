@@ -1,3 +1,6 @@
+import { auth, db, isFirebaseConfigured } from '../lib/firebase';
+import { dispatchFirebaseAdminRequest } from './firebaseAdminAdapter';
+
 export type AdminRole = 'Owner' | 'Team';
 
 export interface AdminUser {
@@ -109,6 +112,10 @@ export async function adminFetch<T = Record<string, unknown>>(
   url: string,
   options: RequestInit = {}
 ): Promise<T> {
+  if (isFirebaseConfigured && db && auth && url.startsWith('/api/admin')) {
+    return dispatchFirebaseAdminRequest<T>(url, options);
+  }
+
   const headers = new Headers(options.headers || {});
   headers.set('X-Requested-With', 'XMLHttpRequest');
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {

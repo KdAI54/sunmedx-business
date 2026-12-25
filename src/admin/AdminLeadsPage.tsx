@@ -11,6 +11,8 @@ import {
   type LeadRecord,
   type LeadStage,
 } from './adminApi';
+import { exportLeadsCsvFromFirestore } from './firebaseAdminAdapter';
+import { isFirebaseConfigured } from '../lib/firebase';
 
 interface AdminLeadsPageProps {
   currentUser: AdminUser;
@@ -191,13 +193,28 @@ export const AdminLeadsPage: React.FC<AdminLeadsPageProps> = ({
           </div>
 
           {currentUser.role === 'Owner' && (
-            <a
-              href="/api/admin/leads/export"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-200"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export CSV</span>
-            </a>
+            isFirebaseConfigured ? (
+              <button
+                type="button"
+                onClick={() => {
+                  exportLeadsCsvFromFirestore().catch((err) =>
+                    setError(err instanceof Error ? err.message : 'Unable to export CSV.')
+                  );
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-200"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
+              </button>
+            ) : (
+              <a
+                href="/api/admin/leads/export"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-200"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
+              </a>
+            )
           )}
         </div>
       </div>

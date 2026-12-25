@@ -81,21 +81,6 @@ export const ComingSoonPage: React.FC = () => {
     const entryId = generateWaitlistId();
 
     try {
-      const resp = await fetch('/api/waitlist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim().slice(0, 160),
-          hospital: hospital.trim().slice(0, 160),
-          modules: selectedModules,
-          websiteUrl,
-        }),
-      });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok || !json.ok) {
-        throw new Error(json.error || 'Could not save your notification preference.');
-      }
-
       if (db) {
         try {
           await setDoc(doc(db, 'waitlist', entryId), {
@@ -106,6 +91,31 @@ export const ComingSoonPage: React.FC = () => {
           });
         } catch (fsErr) {
           handleFirestoreError(fsErr, OperationType.CREATE, `waitlist/${entryId}`);
+        }
+        fetch('/api/waitlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email.trim().slice(0, 160),
+            hospital: hospital.trim().slice(0, 160),
+            modules: selectedModules,
+            websiteUrl,
+          }),
+        }).catch(() => {});
+      } else {
+        const resp = await fetch('/api/waitlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email.trim().slice(0, 160),
+            hospital: hospital.trim().slice(0, 160),
+            modules: selectedModules,
+            websiteUrl,
+          }),
+        });
+        const json = await resp.json().catch(() => ({}));
+        if (!resp.ok || !json.ok) {
+          throw new Error(json.error || 'Could not save your notification preference.');
         }
       }
 

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { adminFetch, formatIstDateTimeShort, type AdminUser } from './adminApi';
+import { exportNotifyCsvFromFirestore } from './firebaseAdminAdapter';
+import { isFirebaseConfigured } from '../lib/firebase';
 
 interface NotifySignup {
   id: string;
@@ -35,13 +37,28 @@ export const AdminNotifyPage: React.FC<{ currentUser: AdminUser }> = ({ currentU
         </div>
 
         {currentUser.role === 'Owner' && (
-          <a
-            href="/api/admin/notify/export"
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-200"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export CSV</span>
-          </a>
+          isFirebaseConfigured ? (
+            <button
+              type="button"
+              onClick={() => {
+                exportNotifyCsvFromFirestore().catch((err) =>
+                  setError(err instanceof Error ? err.message : 'Unable to export CSV.')
+                );
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-200"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </button>
+          ) : (
+            <a
+              href="/api/admin/notify/export"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-200"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </a>
+          )
         )}
       </div>
 

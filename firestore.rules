@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global Safety Net
+    // Global Safety Net (Default Deny)
     match /{document=**} {
       allow read, write: if false;
     }
@@ -14,53 +14,54 @@ service cloud.firestore {
       return request.resource.data;
     }
 
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isVerifiedAdmin() {
-      return isSignedIn()
-        && request.auth.token.email_verified == true
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedOwner() {
+      return isVerifiedUser()
         && (
-          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-          || request.auth.token.email == 'gml87518@gmail.com'
+          request.auth.token.email == 'gml87518@gmail.com'
+          || request.auth.token.email == 'krishnadigitalai@gmail.com'
         );
+    }
+
+    function hasActiveAdminDoc() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/adminUsers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/adminUsers/$(request.auth.uid)).data.isActive == true;
+    }
+
+    function isOwner() {
+      return isBootstrappedOwner()
+        || (
+          hasActiveAdminDoc()
+          && get(/databases/$(database)/documents/adminUsers/$(request.auth.uid)).data.role == 'Owner'
+        );
+    }
+
+    function isTeamMember() {
+      return isBootstrappedOwner() || hasActiveAdminDoc();
     }
 
     function isValidEnquiry(data) {
       return data.keys().hasAll([
-          'referenceId',
-          'hospital',
-          'contactName',
-          'role',
-          'phone',
-          'email',
-          'enquiryType',
-          'deviceMake',
-          'modelAndQuantity',
-          'requiredByDate',
-          'deliveryCity',
-          'message',
-          'attachmentName',
-          'sourcePage',
-          'createdAt'
+          'referenceId', 'hospital', 'contactName', 'role', 'phone', 'email',
+          'enquiryType', 'deviceMake', 'modelAndQuantity', 'requiredByDate',
+          'deliveryCity', 'message', 'attachmentName', 'sourcePage', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'referenceId',
-          'hospital',
-          'contactName',
-          'role',
-          'phone',
-          'email',
-          'enquiryType',
-          'deviceMake',
-          'modelAndQuantity',
-          'requiredByDate',
-          'deliveryCity',
-          'message',
-          'attachmentName',
-          'sourcePage',
-          'createdAt'
+          'referenceId', 'hospital', 'contactName', 'role', 'phone', 'email',
+          'enquiryType', 'deviceMake', 'modelAndQuantity', 'requiredByDate',
+          'deliveryCity', 'message', 'attachmentName', 'sourcePage', 'createdAt'
         ])
         && data.referenceId is string && data.referenceId.size() >= 4 && data.referenceId.size() <= 40
         && data.hospital is string && data.hospital.size() >= 2 && data.hospital.size() <= 160
@@ -85,8 +86,7 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
         && data.hospital is string && data.hospital.size() <= 160
         && data.modules is list
-        && data.modules.size() >= 1
-        && data.modules.size() <= 4
+        && data.modules.size() >= 1 && data.modules.size() <= 4
         && data.modules[0] is string
         && data.modules.hasOnly([
           'Free NABH Equipment Readiness Checker',
@@ -94,6 +94,151 @@ service cloud.firestore {
           'SunMedX Lite',
           'Contract & AMC Tracker'
         ])
+        && data.createdAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'role', 'isActive', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160 && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.role in ['Owner', 'Team']
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPendingAccess(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'createdAt'])
+        && data.uid == request.auth.uid
+        && data.name is string && data.name.size() <= 120
+        && data.email is string && data.email == request.auth.token.email && data.email.size() <= 160
+        && data.createdAt == request.time;
+    }
+
+    function isValidLeadPipeline(data) {
+      return data.keys().hasAll([
+          'id', 'stage', 'lostReason', 'ownerId', 'ownerName',
+          'quoteAmount', 'nextFollowupAt', 'firstContactedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'stage', 'lostReason', 'ownerId', 'ownerName',
+          'quoteAmount', 'nextFollowupAt', 'firstContactedAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 4 && data.id.size() <= 40
+        && data.stage in ['New', 'Contacted', 'Quote Sent', 'Negotiation', 'Won', 'Lost', 'Archived']
+        && data.lostReason is string && data.lostReason.size() <= 40
+        && (data.stage != 'Lost' || data.lostReason in ['price', 'timing', 'competitor', 'no response', 'not a fit'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.ownerName is string && data.ownerName.size() <= 120
+        && (data.quoteAmount is int || data.quoteAmount is float) && data.quoteAmount >= 0
+        && data.nextFollowupAt is string && data.nextFollowupAt.size() <= 60
+        && data.firstContactedAt is string && data.firstContactedAt.size() <= 60
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLeadNote(data) {
+      return data.keys().hasAll(['leadId', 'authorId', 'authorName', 'body', 'createdAt'])
+        && data.keys().hasOnly(['leadId', 'authorId', 'authorName', 'body', 'createdAt'])
+        && data.leadId is string && data.leadId.size() >= 4 && data.leadId.size() <= 40
+        && data.authorId == request.auth.uid
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+        && data.createdAt == request.time;
+    }
+
+    function isValidQuote(data) {
+      return data.keys().hasAll([
+          'leadId', 'hospital', 'contactName', 'deliveryCity', 'items',
+          'subtotal', 'gstAmount', 'totalAmount', 'validityDate', 'status',
+          'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'leadId', 'hospital', 'contactName', 'deliveryCity', 'items',
+          'subtotal', 'gstAmount', 'totalAmount', 'validityDate', 'status',
+          'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.leadId is string && data.leadId.size() >= 4 && data.leadId.size() <= 40
+        && data.hospital is string && data.hospital.size() >= 1 && data.hospital.size() <= 160
+        && data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 120
+        && data.deliveryCity is string && data.deliveryCity.size() <= 100
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && data.items[0] is map
+        && (data.subtotal is int || data.subtotal is float) && data.subtotal >= 0
+        && (data.gstAmount is int || data.gstAmount is float) && data.gstAmount >= 0
+        && (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0
+        && data.validityDate is string && data.validityDate.size() <= 20
+        && data.status in ['Draft', 'Sent', 'Accepted', 'Rejected']
+        && data.notes is string && data.notes.size() <= 1000
+        && data.createdBy is string && data.createdBy.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFollowup(data) {
+      return data.keys().hasAll([
+          'leadId', 'hospital', 'contactName', 'phone', 'title', 'dueDate',
+          'dueTime', 'dueIso', 'assignedTo', 'reminderNote', 'isDone',
+          'completedAt', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'leadId', 'hospital', 'contactName', 'phone', 'title', 'dueDate',
+          'dueTime', 'dueIso', 'assignedTo', 'reminderNote', 'isDone',
+          'completedAt', 'createdBy', 'createdAt'
+        ])
+        && data.leadId is string && data.leadId.size() >= 4 && data.leadId.size() <= 40
+        && data.hospital is string && data.hospital.size() <= 160
+        && data.contactName is string && data.contactName.size() <= 120
+        && data.phone is string && data.phone.size() <= 30
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 200
+        && data.dueDate is string && data.dueDate.size() <= 20
+        && data.dueTime is string && data.dueTime.size() <= 10
+        && data.dueIso is string && data.dueIso.size() <= 40
+        && data.assignedTo is string && data.assignedTo.size() <= 120
+        && data.reminderNote is string && data.reminderNote.size() <= 400
+        && data.isDone is bool
+        && data.completedAt is string && data.completedAt.size() <= 40
+        && data.createdBy is string && data.createdBy.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEmailTemplate(data) {
+      return data.keys().hasAll(['templateKey', 'name', 'subject', 'body', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['templateKey', 'name', 'subject', 'body', 'updatedBy', 'updatedAt'])
+        && data.templateKey in ['acknowledgement', 'quote_followup', 'thank_you_won']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 240
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 4000
+        && data.updatedBy is string && data.updatedBy.size() <= 120
+        && data.updatedAt == request.time;
+    }
+
+    function isValidEmailLog(data) {
+      return data.keys().hasAll(['leadId', 'toEmail', 'templateKey', 'subject', 'bodyPreview', 'provider', 'sentBy', 'createdAt'])
+        && data.keys().hasOnly(['leadId', 'toEmail', 'templateKey', 'subject', 'bodyPreview', 'provider', 'sentBy', 'createdAt'])
+        && data.leadId is string && data.leadId.size() >= 4 && data.leadId.size() <= 40
+        && data.toEmail is string && data.toEmail.size() >= 5 && data.toEmail.size() <= 160 && data.toEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.templateKey is string && data.templateKey.size() <= 40
+        && data.subject is string && data.subject.size() <= 240
+        && data.bodyPreview is string && data.bodyPreview.size() <= 4000
+        && data.provider is string && data.provider.size() <= 80
+        && data.sentBy is string && data.sentBy.size() <= 120
+        && data.createdAt == request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'actorEmail', 'actorName', 'action', 'targetType', 'targetId', 'details', 'istTime', 'createdAt'])
+        && data.keys().hasOnly(['actorId', 'actorEmail', 'actorName', 'action', 'targetType', 'targetId', 'details', 'istTime', 'createdAt'])
+        && data.actorId == request.auth.uid
+        && data.actorEmail is string && data.actorEmail.size() <= 160
+        && data.actorName is string && data.actorName.size() <= 120
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 60
+        && data.targetType is string && data.targetType.size() <= 40
+        && data.targetId is string && data.targetId.size() <= 60
+        && data.details is string && data.details.size() <= 400
+        && data.istTime is string && data.istTime.size() <= 40
         && data.createdAt == request.time;
     }
 
@@ -107,18 +252,106 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    match /adminUsers/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isTeamMember());
+      allow list: if isTeamMember();
+      allow create: if isValidId(userId) && isValidAdminUser(incoming()) && incoming().createdAt == request.time && (
+        (isOwner() && incoming().uid == userId)
+        || (isBootstrappedOwner() && userId == request.auth.uid && incoming().role == 'Owner' && incoming().isActive == true)
+      );
+      allow update: if isOwner() && isValidId(userId) && isValidAdminUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'isActive', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /pendingAccess/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isOwner());
+      allow list: if isOwner();
+      allow create: if isVerifiedUser() && isValidId(userId) && userId == request.auth.uid && isValidPendingAccess(incoming());
+      allow update: if false;
+      allow delete: if isOwner() && isValidId(userId);
+    }
+
     match /enquiries/{enquiryId} {
       allow create: if isValidId(enquiryId) && isValidEnquiry(incoming());
-      allow get: if isValidId(enquiryId) && isVerifiedAdmin();
-      allow list: if isVerifiedAdmin();
-      allow update, delete: if isValidId(enquiryId) && isVerifiedAdmin();
+      allow get: if isValidId(enquiryId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow update: if false;
+      allow delete: if isValidId(enquiryId) && isOwner();
     }
 
     match /waitlist/{entryId} {
       allow create: if isValidId(entryId) && isValidWaitlistEntry(incoming());
-      allow get: if isValidId(entryId) && isVerifiedAdmin();
-      allow list: if isVerifiedAdmin();
-      allow update, delete: if isValidId(entryId) && isVerifiedAdmin();
+      allow get: if isValidId(entryId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow update: if false;
+      allow delete: if isValidId(entryId) && isOwner();
+    }
+
+    match /leads/{leadId} {
+      allow get: if isValidId(leadId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(leadId) && isTeamMember() && isValidLeadPipeline(incoming()) && incoming().id == leadId;
+      allow update: if isValidId(leadId) && isTeamMember() && isValidLeadPipeline(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'lostReason', 'ownerId', 'ownerName', 'quoteAmount', 'nextFollowupAt', 'firstContactedAt', 'updatedAt']);
+      allow delete: if isValidId(leadId) && isOwner();
+    }
+
+    match /leadNotes/{noteId} {
+      allow get: if isValidId(noteId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(noteId) && isTeamMember() && isValidLeadNote(incoming());
+      allow update: if false;
+      allow delete: if isValidId(noteId) && isOwner();
+    }
+
+    match /quotes/{quoteId} {
+      allow get: if isValidId(quoteId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(quoteId) && isTeamMember() && isValidQuote(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(quoteId) && isTeamMember() && isValidQuote(incoming())
+        && incoming().leadId == existing().leadId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'subtotal', 'gstAmount', 'totalAmount', 'validityDate', 'status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(quoteId) && isOwner();
+    }
+
+    match /followups/{followupId} {
+      allow get: if isValidId(followupId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(followupId) && isTeamMember() && isValidFollowup(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(followupId) && isTeamMember() && isValidFollowup(incoming())
+        && incoming().leadId == existing().leadId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isDone', 'completedAt']);
+      allow delete: if isValidId(followupId) && isOwner();
+    }
+
+    match /emailTemplates/{templateKey} {
+      allow get: if isValidId(templateKey) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(templateKey) && isTeamMember() && isValidEmailTemplate(incoming()) && incoming().templateKey == templateKey;
+      allow update: if isValidId(templateKey) && isTeamMember() && isValidEmailTemplate(incoming())
+        && incoming().templateKey == existing().templateKey
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subject', 'body', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /emailLogs/{logId} {
+      allow get: if isValidId(logId) && isTeamMember();
+      allow list: if isTeamMember();
+      allow create: if isValidId(logId) && isTeamMember() && isValidEmailLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isOwner();
+      allow list: if isOwner();
+      allow create: if isValidId(logId) && isTeamMember() && isValidAuditLog(incoming());
+      allow update, delete: if false;
     }
   }
 }
