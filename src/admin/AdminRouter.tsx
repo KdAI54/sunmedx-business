@@ -15,6 +15,7 @@ import { LeadDetailDrawer } from './LeadDetailDrawer';
 
 export const AdminRouter: React.FC = () => {
   const [statusLoading, setStatusLoading] = useState(true);
+  const [backendError, setBackendError] = useState('');
   const [initialized, setInitialized] = useState(true);
   const [envConfigured, setEnvConfigured] = useState(false);
   const [user, setUser] = useState<AdminUser | null>(null);
@@ -66,6 +67,7 @@ export const AdminRouter: React.FC = () => {
 
   const loadAuthStatus = useCallback(async () => {
     setStatusLoading(true);
+    setBackendError('');
     try {
       const res = await adminFetch<{
         ok: true;
@@ -74,11 +76,16 @@ export const AdminRouter: React.FC = () => {
         authenticated: boolean;
         user: AdminUser | null;
       }>('/api/admin/status');
-      setInitialized(res.initialized);
-      setEnvConfigured(res.envConfigured);
+      setInitialized(Boolean(res.initialized));
+      setEnvConfigured(Boolean(res.envConfigured));
       setUser(res.user);
-    } catch {
+    } catch (err) {
       setUser(null);
+      setBackendError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to reach the admin backend server.'
+      );
     } finally {
       setStatusLoading(false);
     }
@@ -116,6 +123,31 @@ export const AdminRouter: React.FC = () => {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-[#0B0E1A]">
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#1F1F6B] border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (backendError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 dark:bg-[#0B0E1A]">
+        <div className="w-full max-w-lg rounded-2xl border border-red-200 bg-white p-6 shadow-sm sm:p-8 dark:border-red-900/60 dark:bg-[#121629]">
+          <h1 className="text-xl font-bold text-[#1F1F6B] dark:text-white">
+            Admin Server Unavailable
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+            {backendError}
+          </p>
+          <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            This portal requires the Node.js server (<span className="font-mono">npm start</span>) to handle sign in, sessions, leads, and email alerts. Static-only hosts such as Cloudflare Pages cannot process <span className="font-mono">POST /api/admin/*</span> requests.
+          </p>
+          <button
+            type="button"
+            onClick={loadAuthStatus}
+            className="mt-5 inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#D9232D] px-5 text-xs font-semibold text-white hover:bg-[#B81C25]"
+          >
+            Retry Connection
+          </button>
+        </div>
       </div>
     );
   }

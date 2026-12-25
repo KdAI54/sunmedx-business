@@ -121,7 +121,19 @@ export async function adminFetch<T = Record<string, unknown>>(
     headers,
   });
 
-  const data = await resp.json().catch(() => ({}));
+  const contentType = resp.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await resp.json().catch(() => ({})) : {};
+
+  if (resp.status === 405) {
+    const err = new Error(
+      'Admin server is not running on this host (405). Static hosting such as Cloudflare Pages cannot run POST /api/admin routes—deploy on a Node.js host (npm start) or use the AI Studio preview.'
+    ) as Error & { status?: number; code?: string };
+    err.status = 405;
+    err.code = 'BACKEND_UNAVAILABLE';
+    throw err;
+  }
+
   if (!resp.ok || data?.ok === false) {
     const err = new Error(data?.error || `Request failed (${resp.status})`) as Error & {
       status?: number;
@@ -131,6 +143,16 @@ export async function adminFetch<T = Record<string, unknown>>(
     err.code = data?.code;
     throw err;
   }
+
+  if (!isJson) {
+    const err = new Error(
+      'Admin API endpoint returned HTML instead of JSON. Make sure the Node.js server (server.ts) is running for this domain.'
+    ) as Error & { status?: number; code?: string };
+    err.status = resp.status;
+    err.code = 'BACKEND_UNAVAILABLE';
+    throw err;
+  }
+
   return data as T;
 }
 
