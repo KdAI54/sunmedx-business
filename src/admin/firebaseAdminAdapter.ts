@@ -860,9 +860,14 @@ export async function dispatchFirebaseAdminRequest<T = Record<string, unknown>>(
     let sent = false;
     let provider = 'logged_only';
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const idToken = auth?.currentUser ? await auth.currentUser.getIdToken() : '';
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
       const resp = await fetch('/api/send-email', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ to: lead.email, subject, text: textBody }),
       });
       if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
