@@ -32,6 +32,18 @@ const firebaseConfig: FirebaseAppletConfig = {
     import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || fileConfig?.firestoreDatabaseId || '(default)',
 };
 
+const REQUIRED_FIREBASE_ENV: Array<[string, string]> = [
+  ['VITE_FIREBASE_API_KEY', firebaseConfig.apiKey],
+  ['VITE_FIREBASE_PROJECT_ID', firebaseConfig.projectId],
+  ['VITE_FIREBASE_APP_ID', firebaseConfig.appId],
+  ['VITE_FIREBASE_AUTH_DOMAIN', firebaseConfig.authDomain],
+  ['VITE_FIREBASE_FIRESTORE_DATABASE_ID', fileConfig?.firestoreDatabaseId || import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID || ''],
+];
+
+export const missingFirebaseEnvVars = REQUIRED_FIREBASE_ENV
+  .filter(([, val]) => !val)
+  .map(([key]) => key);
+
 export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
 );

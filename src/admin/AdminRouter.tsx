@@ -13,7 +13,7 @@ import { AdminUsersPage } from './AdminUsersPage';
 import { AdminSettingsPage } from './AdminSettingsPage';
 import { LeadDetailDrawer } from './LeadDetailDrawer';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth, isFirebaseConfigured } from '../lib/firebase';
+import { auth, isFirebaseConfigured, missingFirebaseEnvVars } from '../lib/firebase';
 import { resolveFirebaseAdminUser } from './firebaseAdminAdapter';
 
 export const AdminRouter: React.FC = () => {
@@ -185,14 +185,44 @@ export const AdminRouter: React.FC = () => {
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 dark:bg-[#0B0E1A]">
         <div className="w-full max-w-lg rounded-2xl border border-red-200 bg-white p-6 shadow-sm sm:p-8 dark:border-red-900/60 dark:bg-[#121629]">
           <h1 className="text-xl font-bold text-[#1F1F6B] dark:text-white">
-            Admin Server Unavailable
+            {!isFirebaseConfigured ? 'Firebase Config Missing in This Build' : 'Admin Server Unavailable'}
           </h1>
-          <p className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-            {backendError}
-          </p>
-          <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            This portal requires the Node.js server (<span className="font-mono">npm start</span>) to handle sign in, sessions, leads, and email alerts. Static-only hosts such as Cloudflare Pages cannot process <span className="font-mono">POST /api/admin/*</span> requests.
-          </p>
+          {!isFirebaseConfigured ? (
+            <>
+              <p className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                This deployment was built without Firebase Web configuration (because <span className="font-mono">firebase-applet-config.json</span> is gitignored). Add these build-time environment variables in <strong>Cloudflare Pages → Settings → Variables and Secrets</strong> and redeploy:
+              </p>
+              <ul className="mt-4 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                {(missingFirebaseEnvVars.length > 0
+                  ? missingFirebaseEnvVars
+                  : [
+                      'VITE_FIREBASE_API_KEY',
+                      'VITE_FIREBASE_AUTH_DOMAIN',
+                      'VITE_FIREBASE_PROJECT_ID',
+                      'VITE_FIREBASE_APP_ID',
+                      'VITE_FIREBASE_FIRESTORE_DATABASE_ID',
+                    ]
+                ).map((key) => (
+                  <li key={key} className="flex items-center justify-between gap-2">
+                    <span>{key}</span>
+                    <span className="text-[11px] font-sans font-semibold text-[#D9232D]">Missing</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Note: <span className="font-mono">VITE_*</span> variables are baked in at build time—after saving them in Cloudflare, trigger a fresh deployment. Also make sure your domain is added under Firebase Console → Authentication → Settings → Authorized domains.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                {backendError}
+              </p>
+              <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Make sure your Cloudflare domain is added under Firebase Console → Authentication → Settings → Authorized domains, and that you have pushed and redeployed the latest build.
+              </p>
+            </>
+          )}
           <button
             type="button"
             onClick={loadAuthStatus}
