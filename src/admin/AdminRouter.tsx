@@ -13,11 +13,17 @@ import { AdminUsersPage } from './AdminUsersPage';
 import { AdminSettingsPage } from './AdminSettingsPage';
 import { LeadDetailDrawer } from './LeadDetailDrawer';
 import { onAuthStateChanged } from 'firebase/auth';
-import { auth, isFirebaseConfigured, missingFirebaseEnvVars } from '../lib/firebase';
+import {
+  auth,
+  ensureFirebaseInitialized,
+  isFirebaseConfigured,
+  missingFirebaseEnvVars,
+} from '../lib/firebase';
 import { resolveFirebaseAdminUser } from './firebaseAdminAdapter';
 
 export const AdminRouter: React.FC = () => {
   const [statusLoading, setStatusLoading] = useState(true);
+  const [firebaseReady, setFirebaseReady] = useState(isFirebaseConfigured);
   const [backendError, setBackendError] = useState('');
   const [initialized, setInitialized] = useState(true);
   const [envConfigured, setEnvConfigured] = useState(false);
@@ -77,7 +83,9 @@ export const AdminRouter: React.FC = () => {
     setStatusLoading(true);
     setBackendError('');
     try {
-      if (isFirebaseConfigured && auth) {
+      const ready = await ensureFirebaseInitialized();
+      setFirebaseReady(ready);
+      if (ready && auth) {
         const resolved = await resolveFirebaseAdminUser(auth.currentUser);
         setInitialized(true);
         setEnvConfigured(true);
@@ -118,34 +126,47 @@ export const AdminRouter: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (isFirebaseConfigured && auth) {
-      const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-        setStatusLoading(true);
-        setBackendError('');
-        try {
-          const resolved = await resolveFirebaseAdminUser(fbUser);
-          setInitialized(true);
-          setEnvConfigured(true);
-          setUser(resolved.user);
-          setAccessDeniedInfo(
-            resolved.accessDenied
-              ? {
-                  email: fbUser?.email || '',
-                  emailVerified: resolved.emailVerified,
-                  pendingRequested: resolved.pendingRequested,
-                }
-              : null
-          );
-        } catch (err) {
-          setUser(null);
-          setBackendError(err instanceof Error ? err.message : 'Unable to verify admin access.');
-        } finally {
-          setStatusLoading(false);
-        }
-      });
-      return unsubscribe;
-    }
-    loadAuthStatus();
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    (async () => {
+      const ready = await ensureFirebaseInitialized();
+      if (!active) return;
+      setFirebaseReady(ready);
+      if (ready && auth) {
+        unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+          setStatusLoading(true);
+          setBackendError('');
+          try {
+            const resolved = await resolveFirebaseAdminUser(fbUser);
+            setInitialized(true);
+            setEnvConfigured(true);
+            setUser(resolved.user);
+            setAccessDeniedInfo(
+              resolved.accessDenied
+                ? {
+                    email: fbUser?.email || '',
+                    emailVerified: resolved.emailVerified,
+                    pendingRequested: resolved.pendingRequested,
+                  }
+                : null
+            );
+          } catch (err) {
+            setUser(null);
+            setBackendError(err instanceof Error ? err.message : 'Unable to verify admin access.');
+          } finally {
+            setStatusLoading(false);
+          }
+        });
+        return;
+      }
+      loadAuthStatus();
+    })();
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, [loadAuthStatus]);
 
   // Load owners & pending follow-up badge once authenticated & password changed
@@ -185,12 +206,12 @@ export const AdminRouter: React.FC = () => {
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 dark:bg-[#0B0E1A]">
         <div className="w-full max-w-lg rounded-2xl border border-red-200 bg-white p-6 shadow-sm sm:p-8 dark:border-red-900/60 dark:bg-[#121629]">
           <h1 className="text-xl font-bold text-[#1F1F6B] dark:text-white">
-            {!isFirebaseConfigured ? 'Firebase Config Missing in This Build' : 'Admin Server Unavailable'}
+            {!firebaseReady ? 'Firebase Config Missing in This Deployment' : 'Admin Server Unavailable'}
           </h1>
-          {!isFirebaseConfigured ? (
+          {!firebaseReady ? (
             <>
               <p className="mt-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-                This deployment was built without Firebase Web configuration (because <span className="font-mono">firebase-applet-config.json</span> is gitignored). Add these build-time environment variables in <strong>Cloudflare Pages → Settings → Variables and Secrets</strong> and redeploy:
+                This deployment could not find Firebase Web configuration (because <span className="font-mono">firebase-applet-config.json</span> is gitignored). Add these variables in <strong>Cloudflare → Workers &amp; Pages → your project → Settings → Builds → Variables and secrets</strong> (and redeploy), or add them under <strong>Settings → Variables and Secrets</strong> (Worker runtime):
               </p>
               <ul className="mt-4 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                 {(missingFirebaseEnvVars.length > 0
@@ -210,7 +231,7 @@ export const AdminRouter: React.FC = () => {
                 ))}
               </ul>
               <p className="mt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                Note: <span className="font-mono">VITE_*</span> variables are baked in at build time—after saving them in Cloudflare, trigger a fresh deployment. Also make sure your domain is added under Firebase Console → Authentication → Settings → Authorized domains.
+                Note: After saving build variables, trigger a fresh deployment. Also make sure your Cloudflare domain is added under Firebase Console → Authentication → Settings → Authorized domains.
               </p>
             </>
           ) : (

@@ -1324,7 +1324,7 @@ export async function dispatchFirebaseAdminRequest<T = Record<string, unknown>>(
     return {
       ok: true,
       config: {
-        emailProvider: 'Cloudflare Pages Function (Brevo / Resend)',
+        emailProvider: 'Cloudflare Worker (Brevo / Resend)',
         leadAlertConfigured: true,
         demoSeedingEnabled: false,
         sessionTimeoutHours: 8,

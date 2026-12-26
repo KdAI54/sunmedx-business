@@ -286,7 +286,7 @@ export const AdminSettingsPage: React.FC<{ currentUser: AdminUser }> = ({ curren
                 Cloudflare Environment Variables
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                Add these keys in your Cloudflare dashboard under Project → Settings → Variables and Secrets. Secret values are never stored or shown in this portal.
+                Add <span className="font-mono">VITE_*</span> keys in Cloudflare under Project → Settings → Builds → Variables and secrets (and redeploy), and add email secrets under Project → Settings → Variables and Secrets. Secret values are never stored or shown in this portal.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">

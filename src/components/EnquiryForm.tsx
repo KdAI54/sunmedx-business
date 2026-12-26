@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { CheckCircle2, AlertCircle, Paperclip, X } from 'lucide-react';
 import { ENQUIRY_TYPES, type EnquiryType } from '../constants/business';
-import { db } from '../lib/firebase';
+import { db, ensureFirebaseInitialized } from '../lib/firebase';
 import { handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 
 interface EnquiryFormProps {
@@ -88,6 +88,7 @@ export const EnquiryForm: React.FC<EnquiryFormProps> = ({
     try {
       const attachmentName = attachment?.name.slice(0, 200) || '';
 
+      await ensureFirebaseInitialized();
       if (db) {
         try {
           await setDoc(doc(db, 'enquiries', referenceId), {

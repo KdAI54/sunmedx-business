@@ -10,6 +10,13 @@ interface WorkerEnv {
   LEAD_ALERT_FROM_EMAIL?: string;
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_FIRESTORE_DATABASE_ID?: string;
+  VITE_FIREBASE_API_KEY?: string;
+  VITE_FIREBASE_AUTH_DOMAIN?: string;
+  VITE_FIREBASE_PROJECT_ID?: string;
+  VITE_FIREBASE_STORAGE_BUCKET?: string;
+  VITE_FIREBASE_MESSAGING_SENDER_ID?: string;
+  VITE_FIREBASE_APP_ID?: string;
+  VITE_FIREBASE_FIRESTORE_DATABASE_ID?: string;
 }
 
 interface JwkKey {
@@ -406,6 +413,43 @@ async function handleSendEmail(request: Request, env: WorkerEnv): Promise<Respon
   return Response.json({ ok: true, ...result });
 }
 
+function handleFirebaseConfig(env: WorkerEnv): Response {
+  const apiKey = (env.VITE_FIREBASE_API_KEY || '').trim();
+  const projectId = (env.VITE_FIREBASE_PROJECT_ID || env.FIREBASE_PROJECT_ID || '').trim();
+  const appId = (env.VITE_FIREBASE_APP_ID || '').trim();
+  const authDomain = (env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
+  const storageBucket = (env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
+  const messagingSenderId = (env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim();
+  const firestoreDatabaseId = (
+    env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
+    env.FIREBASE_FIRESTORE_DATABASE_ID ||
+    ''
+  ).trim();
+
+  if (!apiKey || !projectId || !appId) {
+    return Response.json(
+      { ok: false, error: 'Firebase Web configuration not set in Worker runtime environment.' },
+      { status: 404, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  return Response.json(
+    {
+      ok: true,
+      config: {
+        apiKey,
+        authDomain,
+        projectId,
+        storageBucket,
+        messagingSenderId,
+        appId,
+        firestoreDatabaseId,
+      },
+    },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
+}
+
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
@@ -413,6 +457,16 @@ export default {
 
     if (!pathname.startsWith('/api/')) {
       return env.ASSETS.fetch(request);
+    }
+
+    if (pathname === '/api/firebase-config') {
+      if (request.method !== 'GET') {
+        return Response.json({ ok: false, error: 'Method not allowed.' }, { status: 405 });
+      }
+      if (!isSameOrigin(request)) {
+        return Response.json({ ok: false, error: 'Cross-origin request rejected.' }, { status: 403 });
+      }
+      return handleFirebaseConfig(env);
     }
 
     if (

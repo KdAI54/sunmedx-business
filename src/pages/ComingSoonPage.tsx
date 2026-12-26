@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
-import { db } from '../lib/firebase';
+import { db, ensureFirebaseInitialized } from '../lib/firebase';
 import { handleFirestoreError, OperationType } from '../lib/firestoreErrors';
 
 interface UpcomingModule {
@@ -81,6 +81,7 @@ export const ComingSoonPage: React.FC = () => {
     const entryId = generateWaitlistId();
 
     try {
+      await ensureFirebaseInitialized();
       if (db) {
         try {
           await setDoc(doc(db, 'waitlist', entryId), {
