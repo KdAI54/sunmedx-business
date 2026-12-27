@@ -493,11 +493,17 @@ export const AdminIntegrationsPage: React.FC<AdminIntegrationsPageProps> = ({ cu
                           {formatIstDateTimeShort(l.created_at)}
                         </td>
                         <td className="px-4 py-2.5 font-mono">{l.app_slug}</td>
-                        <td className="px-4 py-2.5 font-mono">{l.event_type}</td>
+                        <td className="px-4 py-2.5 font-mono">{l.event || l.event_type || '-'}</td>
                         <td className="px-4 py-2.5 font-mono">{l.status_code || '-'}</td>
                         <td className="px-4 py-2.5">
-                          <span className={`rounded px-2 py-0.5 font-semibold ${l.success ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'}`}>
-                            {l.success ? 'OK' : l.error_message || 'Failed'}
+                          <span
+                            className={`rounded px-2 py-0.5 font-semibold ${
+                              (l.ok ?? l.success)
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                            }`}
+                          >
+                            {(l.ok ?? l.success) ? 'OK' : l.response_summary || l.error_message || 'Failed'}
                           </span>
                         </td>
                         <td className="max-w-xs truncate px-4 py-2.5 font-mono text-slate-500">{l.target_url}</td>

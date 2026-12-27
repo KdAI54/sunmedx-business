@@ -107,9 +107,11 @@ export interface HealthCheckRecord {
   app_id: string;
   app_slug: string;
   status: 'up' | 'down';
-  http_status: number;
-  response_time_ms: number;
-  error_message: string;
+  status_code?: number;
+  http_status?: number;
+  response_time_ms: number | null;
+  message?: string;
+  error_message?: string;
   checked_at: string;
 }
 
@@ -141,11 +143,14 @@ export interface WebhookLogRecord {
   id: string;
   webhook_id: string;
   app_slug: string;
-  event_type: string;
+  event?: string;
+  event_type?: string;
   target_url: string;
   status_code: number;
-  success: number;
-  error_message: string;
+  ok?: number;
+  success?: number;
+  response_summary?: string;
+  error_message?: string;
   created_at: string;
 }
 

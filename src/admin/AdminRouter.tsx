@@ -20,6 +20,7 @@ import { AdminWaitlistPage } from './AdminWaitlistPage';
 import { AdminHealthPage } from './AdminHealthPage';
 import { AdminIntegrationsPage } from './AdminIntegrationsPage';
 import { AdminContentPage } from './AdminContentPage';
+import { AdminDocsPage } from './AdminDocsPage';
 import { LeadDetailDrawer } from './LeadDetailDrawer';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
@@ -482,6 +483,7 @@ export const AdminRouter: React.FC = () => {
           }
         />
         <Route path="/settings" element={<AdminSettingsPage currentUser={user} />} />
+        <Route path="/docs" element={<AdminDocsPage currentRole={user.role} />} />
         <Route path="*" element={<Navigate to="/admin" replace />} />
       </Routes>
 

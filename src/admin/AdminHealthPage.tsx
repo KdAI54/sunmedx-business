@@ -220,9 +220,15 @@ export const AdminHealthPage: React.FC<AdminHealthPageProps> = ({ currentUser })
                         {c.status}
                       </span>
                     </td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums">{c.http_status || '-'}</td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums">{c.response_time_ms} ms</td>
-                    <td className="max-w-xs truncate px-4 py-2.5 text-slate-500">{c.error_message || '-'}</td>
+                    <td className="px-4 py-2.5 font-mono tabular-nums">
+                      {(c.status_code ?? c.http_status) || '-'}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono tabular-nums">
+                      {typeof c.response_time_ms === 'number' ? `${c.response_time_ms} ms` : '-'}
+                    </td>
+                    <td className="max-w-xs truncate px-4 py-2.5 text-slate-600 dark:text-slate-400">
+                      {c.message || c.error_message || '-'}
+                    </td>
                   </tr>
                 ))}
               </tbody>

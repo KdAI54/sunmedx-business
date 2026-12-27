@@ -4,6 +4,7 @@ import {
   Activity,
   BarChart3,
   Bell,
+  BookOpen,
   Building2,
   ChevronDown,
   ChevronRight,
@@ -145,6 +146,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       items: [
         { label: 'Users & Audit', to: '/admin/users', icon: Users, roles: ['Owner'] },
         { label: 'Settings', to: '/admin/settings', icon: Settings, roles: ['Owner', 'Manager', 'Team', 'Read-only'] },
+        { label: 'Docs & Scope', to: '/admin/docs', icon: BookOpen, roles: ['Owner', 'Manager', 'Team', 'Read-only'] },
       ],
     },
   ];

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
@@ -196,16 +197,25 @@ export const AdminAppsPage: React.FC<AdminAppsPageProps> = ({ currentUser }) => 
             Manage SunMedX digital solutions displayed on the public portal. Hidden entries stay out of <span className="font-mono text-xs">/api/public/apps</span>.
           </p>
         </div>
-        {canEdit && (
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#D9232D] px-4 text-sm font-semibold text-white hover:bg-[#B81C25]"
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            to="/admin/docs?section=register"
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-[#1F1F6B] hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-100"
           >
-            <Plus className="h-4 w-4" />
-            <span>Add digital solution</span>
-          </button>
-        )}
+            <BookOpen className="h-4 w-4" />
+            <span>How to register an app</span>
+          </Link>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#D9232D] px-4 text-sm font-semibold text-white hover:bg-[#B81C25]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add digital solution</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {errorMsg && (
