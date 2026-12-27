@@ -6,12 +6,16 @@ interface AdminFollowupsPageProps {
   onOpenLead: (leadId: string) => void;
   onPendingCountChange: (count: number) => void;
   refreshToken: number;
+  embedded?: boolean;
+  onChanged?: () => void;
 }
 
 export const AdminFollowupsPage: React.FC<AdminFollowupsPageProps> = ({
   onOpenLead,
   onPendingCountChange,
   refreshToken,
+  embedded = false,
+  onChanged,
 }) => {
   const [followups, setFollowups] = useState<FollowupRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,6 +48,7 @@ export const AdminFollowupsPage: React.FC<AdminFollowupsPageProps> = ({
         body: JSON.stringify({ isDone: item.is_done === 0 }),
       });
       await loadFollowups();
+      onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update task.');
     }
@@ -53,12 +58,14 @@ export const AdminFollowupsPage: React.FC<AdminFollowupsPageProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[#1F1F6B] dark:text-white">Follow-up Tasks</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Scheduled reminders and follow-ups across active hospital leads (all times IST).
-        </p>
-      </div>
+      {!embedded && (
+        <div>
+          <h1 className="text-2xl font-bold text-[#1F1F6B] dark:text-white">Follow-up Tasks</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Scheduled reminders and follow-ups across active hospital leads (all times IST).
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">

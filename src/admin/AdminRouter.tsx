@@ -8,10 +8,9 @@ import {
 } from './adminApi';
 import { AdminAuthScreen } from './AdminAuthScreen';
 import { AdminShell } from './AdminShell';
-import { AdminDashboardPage } from './AdminDashboardPage';
+import { AdminDashboardPage, type DashboardShellMetrics } from './AdminDashboardPage';
 import { AdminLeadsPage } from './AdminLeadsPage';
-import { AdminQuotesPage } from './AdminQuotesPage';
-import { AdminFollowupsPage } from './AdminFollowupsPage';
+import { AdminPipelinePage } from './AdminPipelinePage';
 import { AdminTemplatesPage } from './AdminTemplatesPage';
 import { AdminUsersPage } from './AdminUsersPage';
 import { AdminSettingsPage } from './AdminSettingsPage';
@@ -45,8 +44,20 @@ export const AdminRouter: React.FC = () => {
   } | null>(null);
   const [owners, setOwners] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
   const [pendingFollowupsCount, setPendingFollowupsCount] = useState(0);
+  const [uncontactedCount, setUncontactedCount] = useState(0);
+  const [overdueFollowupsCount, setOverdueFollowupsCount] = useState(0);
+  const [appsLive, setAppsLive] = useState(0);
+  const [appsDown, setAppsDown] = useState(0);
   const [activeLeadId, setActiveLeadId] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+
+  const handleMetricsChange = useCallback((m: DashboardShellMetrics) => {
+    setPendingFollowupsCount(m.pendingFollowupsCount);
+    setUncontactedCount(m.uncontactedCount);
+    setOverdueFollowupsCount(m.overdueFollowupsCount);
+    setAppsLive(m.appsLive);
+    setAppsDown(m.appsDown);
+  }, []);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -232,8 +243,24 @@ export const AdminRouter: React.FC = () => {
       .then((res) => setOwners(res.owners))
       .catch(() => {});
 
-    adminFetch<{ ok: true; pendingFollowupsCount: number }>('/api/admin/dashboard?range=30d')
-      .then((res) => setPendingFollowupsCount(res.pendingFollowupsCount))
+    adminFetch<{
+      ok: true;
+      pendingFollowupsCount: number;
+      overdueFollowupsCount?: number;
+      kpis?: {
+        uncontactedOver24h?: number;
+        appsLive?: number;
+        appsDown?: number;
+        overdueFollowupsCount?: number;
+      };
+    }>('/api/admin/dashboard?range=30d')
+      .then((res) => {
+        setPendingFollowupsCount(res.pendingFollowupsCount || 0);
+        setUncontactedCount(res.kpis?.uncontactedOver24h || 0);
+        setOverdueFollowupsCount(res.overdueFollowupsCount ?? res.kpis?.overdueFollowupsCount ?? 0);
+        setAppsLive(res.kpis?.appsLive ?? 0);
+        setAppsDown(res.kpis?.appsDown ?? 0);
+      })
       .catch(() => {});
   }, [user, refreshToken]);
 
@@ -370,6 +397,10 @@ export const AdminRouter: React.FC = () => {
     <AdminShell
       user={user}
       pendingFollowupsCount={pendingFollowupsCount}
+      uncontactedCount={uncontactedCount}
+      overdueFollowupsCount={overdueFollowupsCount}
+      appsLive={appsLive}
+      appsDown={appsDown}
       isDark={isDark}
       onToggleTheme={() => setIsDark((p) => !p)}
       onLogout={handleLogout}
@@ -381,38 +412,25 @@ export const AdminRouter: React.FC = () => {
             <AdminDashboardPage
               onOpenLead={(id) => setActiveLeadId(id)}
               onPendingCountChange={setPendingFollowupsCount}
+              onMetricsChange={handleMetricsChange}
             />
           }
         />
         <Route
-          path="/leads"
+          path="/pipeline"
           element={
-            <AdminLeadsPage
+            <AdminPipelinePage
               currentUser={user}
               onOpenLead={(id) => setActiveLeadId(id)}
-              refreshToken={refreshToken}
-            />
-          }
-        />
-        <Route
-          path="/quotes"
-          element={
-            <AdminQuotesPage
-              onOpenLead={(id) => setActiveLeadId(id)}
-              refreshToken={refreshToken}
-            />
-          }
-        />
-        <Route
-          path="/followups"
-          element={
-            <AdminFollowupsPage
-              onOpenLead={(id) => setActiveLeadId(id)}
               onPendingCountChange={setPendingFollowupsCount}
+              onChanged={() => setRefreshToken((n) => n + 1)}
               refreshToken={refreshToken}
             />
           }
         />
+        <Route path="/leads" element={<Navigate to="/admin/pipeline?tab=leads" replace />} />
+        <Route path="/quotes" element={<Navigate to="/admin/pipeline?tab=quotes" replace />} />
+        <Route path="/followups" element={<Navigate to="/admin/pipeline?tab=followups" replace />} />
         <Route
           path="/customers"
           element={canViewOps ? <AdminCustomersPage currentUser={user} /> : <Navigate to="/admin" replace />}

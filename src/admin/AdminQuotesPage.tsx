@@ -6,11 +6,13 @@ import { QuotePrintModal } from './QuotePrintModal';
 interface AdminQuotesPageProps {
   onOpenLead: (leadId: string) => void;
   refreshToken: number;
+  embedded?: boolean;
 }
 
 export const AdminQuotesPage: React.FC<AdminQuotesPageProps> = ({
   onOpenLead,
   refreshToken,
+  embedded = false,
 }) => {
   const [quotes, setQuotes] = useState<QuoteRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,12 +50,14 @@ export const AdminQuotesPage: React.FC<AdminQuotesPageProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[#1F1F6B] dark:text-white">Quotes</h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400">
-          Quotations created from leads with 18% GST calculation and printable PDF view. Open any lead to create a new quote.
-        </p>
-      </div>
+      {!embedded && (
+        <div>
+          <h1 className="text-2xl font-bold text-[#1F1F6B] dark:text-white">Quotes</h1>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            Quotations created from leads with 18% GST calculation and printable PDF view. Open any lead to create a new quote.
+          </p>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">

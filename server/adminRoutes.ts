@@ -654,17 +654,68 @@ export function createAdminRouter() {
         .get(filterStart, filterEnd) as { total: number }
     ).total;
 
-    // Funnel progression counts (cumulative stages inside filter)
+    const openQuoteValueInr = (
+      db
+        .prepare(
+          "SELECT COALESCE(SUM(quote_amount), 0) as total FROM leads WHERE stage IN ('Quote Sent', 'Negotiation')"
+        )
+        .get() as { total: number }
+    ).total;
+
+    const totalNonArchived = (
+      db
+        .prepare(
+          "SELECT COUNT(*) as cnt FROM leads WHERE created_at >= ? AND created_at < ? AND stage != 'Archived'"
+        )
+        .get(filterStart, filterEnd) as { cnt: number }
+    ).cnt;
+
+    const totalWonInRange = (
+      db
+        .prepare(
+          "SELECT COUNT(*) as cnt FROM leads WHERE stage = 'Won' AND created_at >= ? AND created_at < ?"
+        )
+        .get(filterStart, filterEnd) as { cnt: number }
+    ).cnt;
+
+    const conversionRatePct =
+      totalNonArchived > 0 ? Math.round((totalWonInRange / totalNonArchived) * 100) : 0;
+
+    // Average first-response time in hours across contacted leads
+    const contactedRows = db
+      .prepare(
+        "SELECT created_at, first_contacted_at FROM leads WHERE first_contacted_at != '' AND created_at != '' LIMIT 500"
+      )
+      .all() as { created_at: string; first_contacted_at: string }[];
+    let avgFirstResponseHours: number | null = null;
+    if (contactedRows.length > 0) {
+      let sumHrs = 0;
+      let validCnt = 0;
+      for (const r of contactedRows) {
+        const diffMs = new Date(r.first_contacted_at).getTime() - new Date(r.created_at).getTime();
+        if (Number.isFinite(diffMs) && diffMs >= 0) {
+          sumHrs += diffMs / (1000 * 3600);
+          validCnt++;
+        }
+      }
+      if (validCnt > 0) {
+        avgFirstResponseHours = Math.round((sumHrs / validCnt) * 10) / 10;
+      }
+    }
+
+    // Funnel progression counts + INR values (cumulative stages inside filter)
     const stageRows = db
       .prepare(
-        "SELECT stage, COUNT(*) as cnt FROM leads WHERE created_at >= ? AND created_at < ? AND stage != 'Archived' GROUP BY stage"
+        "SELECT stage, COUNT(*) as cnt, COALESCE(SUM(quote_amount), 0) as val FROM leads WHERE created_at >= ? AND created_at < ? AND stage != 'Archived' GROUP BY stage"
       )
-      .all(filterStart, filterEnd) as { stage: string; cnt: number }[];
+      .all(filterStart, filterEnd) as { stage: string; cnt: number; val: number }[];
 
     const stageCountMap = new Map(stageRows.map((r) => [r.stage, r.cnt]));
+    const stageValMap = new Map(stageRows.map((r) => [r.stage, r.val]));
     const funnelOrder = ['New', 'Contacted', 'Quote Sent', 'Negotiation', 'Won'] as const;
     const funnel = funnelOrder.map((stage, idx) => {
       const count = stageCountMap.get(stage) || 0;
+      const valueInr = stageValMap.get(stage) || 0;
       const reachedAtOrBeyond = funnelOrder
         .slice(idx)
         .reduce((acc, s) => acc + (stageCountMap.get(s) || 0), 0);
@@ -677,12 +728,39 @@ export function createAdminRouter() {
       return {
         stage,
         count,
+        valueInr,
         cumulativeCount: reachedAtOrBeyond,
         conversionPct,
       };
     });
 
     const lostCount = stageCountMap.get('Lost') || 0;
+    const lostValueInr = stageValMap.get('Lost') || 0;
+
+    // Lost reasons breakdown across all non-archived lost leads in filter
+    const lostReasons = db
+      .prepare(
+        "SELECT CASE WHEN lost_reason = '' THEN 'Unspecified' ELSE lost_reason END as reason, COUNT(*) as count, COALESCE(SUM(quote_amount), 0) as valueInr FROM leads WHERE stage = 'Lost' GROUP BY reason ORDER BY count DESC"
+      )
+      .all() as { reason: string; count: number; valueInr: number }[];
+
+    // 30-day lead trend in IST (zero-filled)
+    const trendRows = db
+      .prepare(
+        "SELECT created_at FROM leads WHERE created_at >= ? AND stage != 'Archived'"
+      )
+      .all(thirtyBounds.startIso) as { created_at: string }[];
+    const trendMap = new Map<string, number>();
+    for (const r of trendRows) {
+      const dStr = formatIstDate(new Date(r.created_at));
+      trendMap.set(dStr, (trendMap.get(dStr) || 0) + 1);
+    }
+    const trend30d: { date: string; count: number }[] = [];
+    for (let offset = -29; offset <= 0; offset++) {
+      const dayDt = new Date(Date.now() + offset * 24 * 3600 * 1000);
+      const dStr = formatIstDate(dayDt);
+      trend30d.push({ date: dStr, count: trendMap.get(dStr) || 0 });
+    }
 
     const byEnquiryType = db
       .prepare(
@@ -722,6 +800,12 @@ export function createAdminRouter() {
       )
       .all(todayBounds.startIso);
 
+    const overdueFollowupsCount = (
+      db
+        .prepare('SELECT COUNT(*) as cnt FROM followups WHERE is_done = 0 AND due_iso < ?')
+        .get(todayBounds.startIso) as { cnt: number }
+    ).cnt;
+
     const attentionQuotesNoReply = db
       .prepare(
         `SELECT id, hospital, contact_name, quote_amount, updated_at
@@ -747,6 +831,26 @@ export function createAdminRouter() {
       db.prepare("SELECT COUNT(*) as cnt FROM app_registry WHERE health_status = 'down'").get() as { cnt: number }
     ).cnt;
 
+    // Setup checklist state
+    const bSettings = db
+      .prepare('SELECT gst_number, address, email FROM business_settings WHERE id = 1')
+      .get() as { gst_number: string; address: string; email: string } | undefined;
+    const isRealValue = (v: string | undefined) => Boolean(v && v.trim() && !v.includes('[') && !v.includes(']'));
+    const legalAndGstComplete =
+      isRealValue(bSettings?.gst_number) &&
+      isRealValue(bSettings?.address) &&
+      isRealValue(bSettings?.email);
+    const totalLeadsEver = (db.prepare('SELECT COUNT(*) as cnt FROM leads').get() as { cnt: number }).cnt;
+    const emailConfigured = Boolean(
+      (process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim()) ||
+        (process.env.SMTP_HOST && process.env.SMTP_HOST.trim()) ||
+        (process.env.CONNECT_API_URL && process.env.CONNECT_API_URL.trim() && process.env.CONNECT_API_KEY && process.env.CONNECT_API_KEY.trim())
+    );
+    const cmmsRow = db
+      .prepare("SELECT url FROM app_registry WHERE slug = 'cmms' LIMIT 1")
+      .get() as { url: string } | undefined;
+    const cmmsRegistered = Boolean(cmmsRow && cmmsRow.url && cmmsRow.url.trim());
+
     return res.json({
       ok: true,
       kpis: {
@@ -756,13 +860,20 @@ export function createAdminRouter() {
         quotesSentCount,
         wonThisMonthCount,
         quotedValueInr,
+        openQuoteValueInr,
         wonValueInr,
+        conversionRatePct,
+        avgFirstResponseHours,
         waitlistSignups,
         appsLive,
         appsDown,
+        overdueFollowupsCount,
       },
       funnel,
       lostCount,
+      lostValueInr,
+      lostReasons,
+      trend30d,
       byEnquiryType,
       bySourcePage,
       needsAttention: {
@@ -771,7 +882,14 @@ export function createAdminRouter() {
         overdueFollowups: attentionOverdueFollowups,
         quotesNoReply: attentionQuotesNoReply,
       },
+      setupChecklist: {
+        legalAndGstComplete,
+        testEnquirySent: totalLeadsEver > 0,
+        emailConnected: emailConfigured,
+        cmmsRegistered,
+      },
       pendingFollowupsCount,
+      overdueFollowupsCount,
     });
   });
 
@@ -850,7 +968,15 @@ export function createAdminRouter() {
         .all() as { delivery_city: string }[]
     ).map((c) => c.delivery_city);
 
-    return res.json({ ok: true, leads, owners, cities });
+    const sources = (
+      db
+        .prepare(
+          "SELECT DISTINCT source_page FROM leads WHERE source_page != '' ORDER BY source_page ASC"
+        )
+        .all() as { source_page: string }[]
+    ).map((s) => s.source_page);
+
+    return res.json({ ok: true, leads, owners, cities, sources });
   });
 
   // CSV Export (Owner & Manager)

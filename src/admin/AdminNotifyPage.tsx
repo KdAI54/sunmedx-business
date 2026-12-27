@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
-import { adminFetch, formatIstDateTimeShort, type AdminUser } from './adminApi';
+import {
+  adminFetch,
+  formatIstDateTimeShort,
+  isExpressBackendActive,
+  type AdminUser,
+} from './adminApi';
 import { exportNotifyCsvFromFirestore } from './firebaseAdminAdapter';
 import { isFirebaseConfigured } from '../lib/firebase';
 
@@ -36,8 +41,8 @@ export const AdminNotifyPage: React.FC<{ currentUser: AdminUser }> = ({ currentU
           </p>
         </div>
 
-        {currentUser.role === 'Owner' && (
-          isFirebaseConfigured ? (
+        {(currentUser.role === 'Owner' || currentUser.role === 'Manager') && (
+          !isExpressBackendActive() && isFirebaseConfigured ? (
             <button
               type="button"
               onClick={() => {

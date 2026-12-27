@@ -5,6 +5,7 @@ import {
   formatInr,
   formatIstDateTimeShort,
   getUncontactedHours,
+  isExpressBackendActive,
   LEAD_STAGES,
   LOST_REASONS,
   type AdminUser,
@@ -27,6 +28,9 @@ export const AdminLeadsPage: React.FC<AdminLeadsPageProps> = ({
   onOpenLead,
   refreshToken,
 }) => {
+  const canMutate = currentUser.role !== 'Read-only';
+  const canExport = currentUser.role === 'Owner' || currentUser.role === 'Manager';
+  const useFirebaseExport = !isExpressBackendActive() && isFirebaseConfigured;
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>(contactOnly ? 'list' : 'kanban');
   const [leads, setLeads] = useState<LeadRecord[]>([]);
   const [owners, setOwners] = useState<{ id: string; name: string; email: string; role: string }[]>([]);
@@ -192,29 +196,40 @@ export const AdminLeadsPage: React.FC<AdminLeadsPageProps> = ({
             </button>
           </div>
 
-          {currentUser.role === 'Owner' && (
-            isFirebaseConfigured ? (
-              <button
-                type="button"
-                onClick={() => {
+          {canExport && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (useFirebaseExport) {
                   exportLeadsCsvFromFirestore().catch((err) =>
                     setError(err instanceof Error ? err.message : 'Unable to export CSV.')
                   );
-                }}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-200"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Export CSV</span>
-              </button>
-            ) : (
-              <a
-                href="/api/admin/leads/export"
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-200"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Export CSV</span>
-              </a>
-            )
+                  return;
+                }
+                try {
+                  const resp = await fetch('/api/admin/leads/export', {
+                    credentials: 'include',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                  });
+                  if (!resp.ok) throw new Error(`Export failed (${resp.status}).`);
+                  const blob = await resp.blob();
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'sunmedx-leads.csv';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'CSV export failed.');
+                }
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121629] dark:text-slate-100"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </button>
           )}
         </div>
       </div>
@@ -323,7 +338,7 @@ export const AdminLeadsPage: React.FC<AdminLeadsPageProps> = ({
       </div>
 
       {/* Bulk Action Bar */}
-      {selectedIds.length > 0 && (
+      {canMutate && selectedIds.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#1F1F6B]/30 bg-[#1F1F6B]/5 p-3 text-xs dark:border-slate-700 dark:bg-slate-900">
           <span className="font-semibold text-[#1F1F6B] dark:text-white">
             {selectedIds.length} selected
@@ -432,8 +447,10 @@ export const AdminLeadsPage: React.FC<AdminLeadsPageProps> = ({
                     return (
                       <div
                         key={lead.id}
-                        draggable
-                        onDragStart={() => setDraggingLeadId(lead.id)}
+                        draggable={canMutate}
+                        onDragStart={() => {
+                          if (canMutate) setDraggingLeadId(lead.id);
+                        }}
                         className="cursor-pointer rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs transition-colors hover:border-[#1F1F6B] dark:border-slate-800 dark:bg-[#151A30] dark:hover:border-slate-600"
                       >
                         <div className="flex items-start justify-between gap-2">
