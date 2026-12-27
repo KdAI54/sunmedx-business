@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { db, formatIstDateTime } from './db.ts';
 
-export type AdminRole = 'Owner' | 'Team';
+export type AdminRole = 'Owner' | 'Manager' | 'Team' | 'Read-only';
 
 export interface AdminSessionUser {
   id: string;
@@ -10,6 +10,10 @@ export interface AdminSessionUser {
   email: string;
   role: AdminRole;
   mustChangePassword: boolean;
+  totpEnabled: boolean;
+  appAccessGrants: string[];
+  ssoProvider?: string;
+  ssoSubject?: string;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -18,6 +22,7 @@ export interface AuthenticatedRequest extends Request {
 
 const SESSION_COOKIE_NAME = 'sunmedx_admin_session';
 const SESSION_DURATION_MS = 8 * 60 * 60 * 1000; // 8 hours
+const CHALLENGE_DURATION_MS = 5 * 60 * 1000; // 5 minutes
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_LOGIN_FAILURES = 5;
 
@@ -40,6 +45,7 @@ export function createSessionToken(user: { id: string; role: AdminRole }): strin
   const payload = {
     uid: user.id,
     role: user.role,
+    typ: 'session',
     exp: Date.now() + SESSION_DURATION_MS,
   };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
@@ -48,6 +54,44 @@ export function createSessionToken(user: { id: string; role: AdminRole }): strin
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${sig}`;
+}
+
+export function createTotpChallengeToken(userId: string): string {
+  const payload = {
+    uid: userId,
+    typ: 'totp_challenge',
+    exp: Date.now() + CHALLENGE_DURATION_MS,
+  };
+  const encodedPayload = base64UrlEncode(JSON.stringify(payload));
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(encodedPayload)
+    .digest('base64url');
+  return `${encodedPayload}.${sig}`;
+}
+
+export function verifyTotpChallengeToken(token: string): string | null {
+  if (!token || !token.includes('.')) return null;
+  const [encodedPayload, providedSig] = token.split('.');
+  if (!encodedPayload || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(encodedPayload)
+    .digest('base64url');
+  const bufA = Buffer.from(providedSig, 'utf8');
+  const bufB = Buffer.from(expectedSig, 'utf8');
+  if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) return null;
+
+  try {
+    const parsed = JSON.parse(base64UrlDecode(encodedPayload));
+    if (parsed?.typ !== 'totp_challenge' || !parsed?.uid || parsed.exp <= Date.now()) {
+      return null;
+    }
+    return String(parsed.uid);
+  } catch {
+    return null;
+  }
 }
 
 export function verifySessionToken(token: string): { uid: string; role: AdminRole; exp: number } | null {
@@ -67,7 +111,12 @@ export function verifySessionToken(token: string): { uid: string; role: AdminRol
 
   try {
     const parsed = JSON.parse(base64UrlDecode(encodedPayload));
-    if (!parsed?.uid || typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) {
+    if (
+      parsed?.typ === 'totp_challenge' ||
+      !parsed?.uid ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp <= Date.now()
+    ) {
       return null;
     }
     return parsed;
@@ -207,7 +256,9 @@ export function resolveSessionUser(req: Request): AdminSessionUser | null {
   if (!verified) return null;
 
   const row = db
-    .prepare('SELECT id, name, email, role, must_change_password, is_active FROM admin_users WHERE id = ?')
+    .prepare(
+      'SELECT id, name, email, role, must_change_password, is_active, totp_enabled, app_access_grants_json, sso_provider, sso_subject FROM admin_users WHERE id = ?'
+    )
     .get(verified.uid) as
     | {
         id: string;
@@ -216,10 +267,21 @@ export function resolveSessionUser(req: Request): AdminSessionUser | null {
         role: AdminRole;
         must_change_password: number;
         is_active: number;
+        totp_enabled: number;
+        app_access_grants_json: string;
+        sso_provider: string;
+        sso_subject: string;
       }
     | undefined;
 
   if (!row || row.is_active !== 1) return null;
+
+  let grants: string[] = [];
+  try {
+    grants = JSON.parse(row.app_access_grants_json || '[]');
+  } catch {
+    grants = [];
+  }
 
   return {
     id: row.id,
@@ -227,6 +289,10 @@ export function resolveSessionUser(req: Request): AdminSessionUser | null {
     email: row.email,
     role: row.role,
     mustChangePassword: row.must_change_password === 1,
+    totpEnabled: row.totp_enabled === 1,
+    appAccessGrants: Array.isArray(grants) ? grants : [],
+    ssoProvider: row.sso_provider || '',
+    ssoSubject: row.sso_subject || '',
   };
 }
 
@@ -246,7 +312,7 @@ function verifyMutationOrigin(req: Request): boolean {
   return false;
 }
 
-export function requireAdminAuth(allowMustChangePassword = false) {
+export function requireAdminAuth(allowIncompleteSetup = false) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     if (!verifyMutationOrigin(req)) {
       return res.status(403).json({ ok: false, error: 'Invalid request origin.' });
@@ -257,11 +323,19 @@ export function requireAdminAuth(allowMustChangePassword = false) {
       return res.status(401).json({ ok: false, error: 'Authentication required.' });
     }
 
-    if (user.mustChangePassword && !allowMustChangePassword) {
+    if (user.mustChangePassword && !allowIncompleteSetup) {
       return res.status(403).json({
         ok: false,
         code: 'PASSWORD_CHANGE_REQUIRED',
         error: 'You must change your initial password before accessing the dashboard.',
+      });
+    }
+
+    if (user.role === 'Owner' && !user.totpEnabled && !allowIncompleteSetup) {
+      return res.status(403).json({
+        ok: false,
+        code: 'TOTP_SETUP_REQUIRED',
+        error: 'Owners must enable two-factor authentication (TOTP) before accessing the Hub.',
       });
     }
 
@@ -270,9 +344,28 @@ export function requireAdminAuth(allowMustChangePassword = false) {
   };
 }
 
+export function requireRoles(...allowed: AdminRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!req.adminUser || !allowed.includes(req.adminUser.role)) {
+      return res.status(403).json({
+        ok: false,
+        error: `Requires one of these roles: ${allowed.join(', ')}.`,
+      });
+    }
+    return next();
+  };
+}
+
 export function requireOwnerRole(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  if (!req.adminUser || req.adminUser.role !== 'Owner') {
-    return res.status(403).json({ ok: false, error: 'Owner permission required for this action.' });
+  return requireRoles('Owner')(req, res, next);
+}
+
+export function requireNotReadOnly(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (!req.adminUser || req.adminUser.role === 'Read-only') {
+    return res.status(403).json({
+      ok: false,
+      error: 'Read-only accounts cannot make changes.',
+    });
   }
   return next();
 }

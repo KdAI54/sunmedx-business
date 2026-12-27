@@ -1,7 +1,7 @@
 import { auth, db, isFirebaseConfigured } from '../lib/firebase';
 import { dispatchFirebaseAdminRequest } from './firebaseAdminAdapter';
 
-export type AdminRole = 'Owner' | 'Team';
+export type AdminRole = 'Owner' | 'Manager' | 'Team' | 'Read-only';
 
 export interface AdminUser {
   id: string;
@@ -9,6 +9,159 @@ export interface AdminUser {
   email: string;
   role: AdminRole;
   mustChangePassword: boolean;
+  totpEnabled?: boolean;
+  appAccessGrants?: string[];
+  ssoProvider?: string;
+  ssoSubject?: string;
+}
+
+export interface BusinessSettings {
+  brand_name: string;
+  legal_entity: string;
+  gst_number: string;
+  address: string;
+  phone: string;
+  email: string;
+  billing_email: string;
+  jurisdiction: string;
+  support_hours: string;
+  updated_by?: string;
+  updated_at?: string;
+}
+
+export type AppStatus = 'Live' | 'Beta' | 'Coming Soon' | 'Hidden';
+
+export interface AppRecord {
+  id: string;
+  name: string;
+  slug: string;
+  tagline: string;
+  short_description: string;
+  url: string;
+  icon: string;
+  category: string;
+  status: AppStatus;
+  sort_order: number;
+  launch_note: string;
+  health_status?: 'unknown' | 'up' | 'down';
+  last_health_check_at?: string;
+  response_time_ms?: number;
+  down_since?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CustomerContact {
+  name: string;
+  role?: string;
+  email?: string;
+  phone?: string;
+}
+
+export interface CustomerRecord {
+  id: string;
+  organisation: string;
+  contacts: CustomerContact[];
+  primary_email: string;
+  primary_phone: string;
+  city: string;
+  source: string;
+  apps_enabled: string[];
+  notes: string;
+  linked_lead_ids: string[];
+  consent_email: boolean;
+  consent_whatsapp: boolean;
+  consent_sms: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MessageLog {
+  id: string;
+  entity_type: 'lead' | 'customer';
+  entity_id: string;
+  channel: 'email' | 'whatsapp' | 'sms';
+  recipient: string;
+  template_key: string;
+  subject: string;
+  body_preview: string;
+  status: string;
+  provider: string;
+  error_message: string;
+  sent_by: string;
+  created_at: string;
+}
+
+export interface WaitlistRecord {
+  id: string;
+  email: string;
+  hospital: string;
+  app_slug: string;
+  modules: string[];
+  consent: boolean;
+  created_at: string;
+}
+
+export interface HealthCheckRecord {
+  id: string;
+  app_id: string;
+  app_slug: string;
+  status: 'up' | 'down';
+  http_status: number;
+  response_time_ms: number;
+  error_message: string;
+  checked_at: string;
+}
+
+export interface ApiKeyRecord {
+  id: string;
+  app_id: string;
+  app_slug: string;
+  label: string;
+  key_prefix: string;
+  last_used_at: string;
+  revoked_at: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface WebhookRecord {
+  id: string;
+  app_id: string;
+  app_slug: string;
+  url: string;
+  events: string[];
+  is_active: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WebhookLogRecord {
+  id: string;
+  webhook_id: string;
+  app_slug: string;
+  event_type: string;
+  target_url: string;
+  status_code: number;
+  success: number;
+  error_message: string;
+  created_at: string;
+}
+
+export interface ContentVersionRecord {
+  id: string;
+  slug: string;
+  content_type: 'pricing' | 'faq' | 'policy';
+  title: string;
+  version_number: number;
+  status: 'draft' | 'published';
+  body: unknown[];
+  last_updated: string;
+  created_by: string;
+  published_by: string;
+  created_at: string;
+  published_at: string;
 }
 
 export type LeadStage =
@@ -61,6 +214,10 @@ export interface LeadRecord {
   next_followup_at: string;
   first_contacted_at: string;
   duplicate_of_id: string;
+  consent_email?: boolean;
+  consent_whatsapp?: boolean;
+  consent_sms?: boolean;
+  customer_id?: string;
   created_at: string;
   updated_at: string;
 }
@@ -108,11 +265,21 @@ export interface FollowupRecord {
   stage?: string;
 }
 
+let expressBackendActive = false;
+
+export function setExpressBackendActive(active: boolean): void {
+  expressBackendActive = active;
+}
+
+export function isExpressBackendActive(): boolean {
+  return expressBackendActive;
+}
+
 export async function adminFetch<T = Record<string, unknown>>(
   url: string,
   options: RequestInit = {}
 ): Promise<T> {
-  if (isFirebaseConfigured && db && auth && url.startsWith('/api/admin')) {
+  if (!expressBackendActive && isFirebaseConfigured && db && auth && url.startsWith('/api/admin')) {
     return dispatchFirebaseAdminRequest<T>(url, options);
   }
 

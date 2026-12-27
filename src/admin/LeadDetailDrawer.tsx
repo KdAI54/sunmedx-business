@@ -22,6 +22,7 @@ import {
   type FollowupRecord,
   type LeadRecord,
   type LeadStage,
+  type MessageLog,
   type QuoteItem,
   type QuoteRecord,
 } from './adminApi';
@@ -78,7 +79,9 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
   const [quotes, setQuotes] = useState<QuoteRecord[]>([]);
   const [followups, setFollowups] = useState<FollowupRecord[]>([]);
   const [emails, setEmails] = useState<EmailLog[]>([]);
+  const [messages, setMessages] = useState<MessageLog[]>([]);
   const [relatedDups, setRelatedDups] = useState<RelatedDup[]>([]);
+  const [convertingCustomer, setConvertingCustomer] = useState(false);
 
   // Editable lead fields
   const [stage, setStage] = useState<LeadStage>('New');
@@ -93,8 +96,10 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
   const [noteBody, setNoteBody] = useState('');
   const [addingNote, setAddingNote] = useState(false);
 
-  // Email composer
-  const [templateKey, setTemplateKey] = useState<'acknowledgement' | 'quote_followup' | 'thank_you_won'>('quote_followup');
+  // Connect Messaging composer
+  const [msgChannel, setMsgChannel] = useState<'email' | 'whatsapp' | 'sms'>('email');
+  const [templateKey, setTemplateKey] = useState<string>('quote_followup');
+  const [msgCustomBody, setMsgCustomBody] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
 
   // Quick Quote Creator
@@ -129,6 +134,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
         quotes: QuoteRecord[];
         followups: FollowupRecord[];
         emails: EmailLog[];
+        messages?: MessageLog[];
         relatedDuplicates: RelatedDup[];
       }>(`/api/admin/leads/${encodeURIComponent(leadId)}`);
       setLead(res.lead);
@@ -136,6 +142,7 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
       setQuotes(res.quotes);
       setFollowups(res.followups);
       setEmails(res.emails);
+      setMessages(res.messages || []);
       setRelatedDups(res.relatedDuplicates);
 
       setStage(res.lead.stage);
@@ -221,23 +228,71 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
     }
   }
 
+  async function handleToggleConsent(field: 'consent_email' | 'consent_whatsapp' | 'consent_sms', value: boolean) {
+    setError('');
+    try {
+      await adminFetch(`/api/admin/leads/${encodeURIComponent(leadId)}/consent`, {
+        method: 'PATCH',
+        body: JSON.stringify({ [field]: value }),
+      });
+      await loadDetail();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update consent.');
+    }
+  }
+
+  async function handleConvertToCustomer() {
+    setConvertingCustomer(true);
+    setError('');
+    setStatusBanner('');
+    try {
+      const res = await adminFetch<{ ok: true; customerId: string; mergedExisting?: boolean }>(
+        `/api/admin/leads/${encodeURIComponent(leadId)}/convert`,
+        { method: 'POST' }
+      );
+      setStatusBanner(
+        res.mergedExisting
+          ? `Linked to existing customer ${res.customerId}.`
+          : `Converted to new customer ${res.customerId}.`
+      );
+      await loadDetail();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to convert lead to customer.');
+    } finally {
+      setConvertingCustomer(false);
+    }
+  }
+
   async function handleSendTemplateEmail() {
     setSendingEmail(true);
     setError('');
     setStatusBanner('');
     try {
-      const res = await adminFetch<{ ok: true; sent: boolean; warning?: string }>(
-        `/api/admin/leads/${encodeURIComponent(leadId)}/email`,
+      const res = await adminFetch<{ ok: true; sent: boolean; provider?: string; warning?: string }>(
+        '/api/admin/messages/send',
         {
           method: 'POST',
-          body: JSON.stringify({ templateKey }),
+          body: JSON.stringify({
+            entityType: 'lead',
+            entityId: leadId,
+            channel: msgChannel,
+            templateKey,
+            body: msgCustomBody.trim() || undefined,
+          }),
         }
       );
-      setStatusBanner(res.warning || 'Email sent and logged.');
+      setMsgCustomBody('');
+      setStatusBanner(
+        res.warning ||
+          (res.sent
+            ? `${msgChannel.toUpperCase()} sent via ${res.provider || 'Connect'} and logged.`
+            : `${msgChannel.toUpperCase()} logged (${res.provider || 'unconfigured'}).`)
+      );
       await loadDetail();
       onChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send email.');
+      setError(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
       setSendingEmail(false);
     }
@@ -393,6 +448,23 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                   <span>WhatsApp ({lead.phone})</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
+
+                {lead.stage === 'Won' && currentUser.role !== 'Read-only' && (
+                  <button
+                    type="button"
+                    disabled={convertingCustomer}
+                    onClick={handleConvertToCustomer}
+                    className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#1F1F6B] px-4 text-xs font-semibold text-white hover:bg-[#171754] disabled:opacity-60"
+                  >
+                    <span>
+                      {lead.customer_id
+                        ? `Linked: ${lead.customer_id}`
+                        : convertingCustomer
+                        ? 'Converting...'
+                        : 'Convert to customer'}
+                    </span>
+                  </button>
+                )}
 
                 {lead.attachment_name && (
                   <span
@@ -781,45 +853,115 @@ export const LeadDetailDrawer: React.FC<LeadDetailDrawerProps> = ({
                 )}
               </section>
 
-              {/* Email History & Quick Template Send */}
-              <section className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
-                <h3 className="text-sm font-bold text-[#1F1F6B] dark:text-white">
-                  Emails ({emails.length})
-                </h3>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <select
-                    value={templateKey}
-                    onChange={(e) =>
-                      setTemplateKey(
-                        e.target.value as 'acknowledgement' | 'quote_followup' | 'thank_you_won'
-                      )
-                    }
-                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-                  >
-                    <option value="acknowledgement">Template: Acknowledgement</option>
-                    <option value="quote_followup">Template: Quote Follow-up</option>
-                    <option value="thank_you_won">Template: Thank You After Won</option>
-                  </select>
-                  <button
-                    type="button"
-                    disabled={sendingEmail}
-                    onClick={handleSendTemplateEmail}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#D9232D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B81C25] disabled:opacity-60"
-                  >
-                    <Mail className="h-3.5 w-3.5" />
-                    <span>{sendingEmail ? 'Sending...' : 'Send Email'}</span>
-                  </button>
+              {/* Consent & Connect Messaging */}
+              <section className="space-y-3 rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-[#1F1F6B] dark:text-white">
+                    Messaging via Connect ({messages.length + emails.length})
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        disabled={currentUser.role === 'Read-only'}
+                        checked={lead.consent_email !== false}
+                        onChange={(e) => handleToggleConsent('consent_email', e.target.checked)}
+                      />
+                      <span>Email consent</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        disabled={currentUser.role === 'Read-only'}
+                        checked={Boolean(lead.consent_whatsapp)}
+                        onChange={(e) => handleToggleConsent('consent_whatsapp', e.target.checked)}
+                      />
+                      <span>WhatsApp consent</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        disabled={currentUser.role === 'Read-only'}
+                        checked={Boolean(lead.consent_sms)}
+                        onChange={(e) => handleToggleConsent('consent_sms', e.target.checked)}
+                      />
+                      <span>SMS consent</span>
+                    </label>
+                  </div>
                 </div>
 
-                {emails.length > 0 && (
+                {currentUser.role !== 'Read-only' && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={msgChannel}
+                        onChange={(e) => setMsgChannel(e.target.value as 'email' | 'whatsapp' | 'sms')}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <option value="email">Email</option>
+                        <option value="whatsapp">WhatsApp</option>
+                        <option value="sms">SMS</option>
+                      </select>
+                      <select
+                        value={templateKey}
+                        onChange={(e) => setTemplateKey(e.target.value)}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <option value="acknowledgement">Template: Acknowledgement</option>
+                        <option value="quote_followup">Template: Quote Follow-up</option>
+                        <option value="thank_you_won">Template: Thank You After Won</option>
+                        <option value="whatsapp_intro">Template: WhatsApp Intro</option>
+                        <option value="sms_reminder">Template: SMS Reminder</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={sendingEmail}
+                        onClick={handleSendTemplateEmail}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#D9232D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B81C25] disabled:opacity-60"
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        <span>{sendingEmail ? 'Sending...' : `Send ${msgChannel.toUpperCase()}`}</span>
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={msgCustomBody}
+                      onChange={(e) => setMsgCustomBody(e.target.value)}
+                      placeholder="Optional custom message override (leave blank to use template)..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                )}
+
+                {(messages.length > 0 || emails.length > 0) && (
                   <ul className="mt-3 space-y-2 text-xs">
+                    {messages.map((m) => (
+                      <li
+                        key={m.id}
+                        className="rounded-xl border border-slate-200 p-3 dark:border-slate-800"
+                      >
+                        <div className="flex flex-wrap justify-between gap-1 font-semibold">
+                          <span>
+                            [{m.channel.toUpperCase()}] {m.subject || m.template_key || 'Message'}
+                          </span>
+                          <span className="font-mono text-slate-500">
+                            {formatIstDateTimeShort(m.created_at)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-slate-600 dark:text-slate-300">{m.body_preview}</p>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          To {m.recipient} · Status: {m.status} · By {m.sent_by} · {m.provider}
+                          {m.error_message ? ` — ${m.error_message}` : ''}
+                        </p>
+                      </li>
+                    ))}
                     {emails.map((em) => (
                       <li
                         key={em.id}
                         className="rounded-xl border border-slate-200 p-3 dark:border-slate-800"
                       >
                         <div className="flex flex-wrap justify-between gap-1 font-semibold">
-                          <span>{em.subject}</span>
+                          <span>[EMAIL] {em.subject}</span>
                           <span className="font-mono text-slate-500">
                             {formatIstDateTimeShort(em.created_at)}
                           </span>

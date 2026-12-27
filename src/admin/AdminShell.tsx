@@ -1,11 +1,16 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
+  Activity,
   BarChart3,
   Bell,
+  Building2,
   CalendarClock,
+  FileEdit,
   FileText,
+  Grid,
   Inbox,
+  KeyRound,
   LayoutList,
   LogOut,
   Mail,
@@ -17,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { SunMedXLogo } from '../components/SunMedXLogo';
-import type { AdminUser } from './adminApi';
+import type { AdminRole, AdminUser } from './adminApi';
 
 interface AdminShellProps {
   user: AdminUser;
@@ -26,6 +31,14 @@ interface AdminShellProps {
   onToggleTheme: () => void;
   onLogout: () => void;
   children: React.ReactNode;
+}
+
+interface NavItem {
+  label: string;
+  to: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles: AdminRole[];
+  badge?: number;
 }
 
 export const AdminShell: React.FC<AdminShellProps> = ({
@@ -39,23 +52,29 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const { pathname } = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const navItems = [
-    { label: 'Dashboard', to: '/admin', icon: BarChart3, ownerOnly: false },
-    { label: 'Leads', to: '/admin/leads', icon: LayoutList, ownerOnly: false },
-    { label: 'Quotes', to: '/admin/quotes', icon: FileText, ownerOnly: false },
+  const allNavItems: NavItem[] = [
+    { label: 'Dashboard', to: '/admin', icon: BarChart3, roles: ['Owner', 'Manager', 'Team', 'Read-only'] },
+    { label: 'Leads', to: '/admin/leads', icon: LayoutList, roles: ['Owner', 'Manager', 'Team', 'Read-only'] },
+    { label: 'Quotes', to: '/admin/quotes', icon: FileText, roles: ['Owner', 'Manager', 'Team', 'Read-only'] },
     {
       label: 'Follow-ups',
       to: '/admin/followups',
       icon: CalendarClock,
-      ownerOnly: false,
+      roles: ['Owner', 'Manager', 'Team', 'Read-only'],
       badge: pendingFollowupsCount,
     },
-    { label: 'Notify List', to: '/admin/notify', icon: Bell, ownerOnly: false },
-    { label: 'Contact Messages', to: '/admin/contact', icon: Inbox, ownerOnly: false },
-    { label: 'Email Templates', to: '/admin/templates', icon: Mail, ownerOnly: false },
-    { label: 'Users', to: '/admin/users', icon: Users, ownerOnly: true },
-    { label: 'Settings', to: '/admin/settings', icon: Settings, ownerOnly: false },
-  ].filter((item) => !item.ownerOnly || user.role === 'Owner');
+    { label: 'Customers', to: '/admin/customers', icon: Building2, roles: ['Owner', 'Manager', 'Read-only'] },
+    { label: 'Waitlist', to: '/admin/waitlist', icon: Bell, roles: ['Owner', 'Manager', 'Read-only'] },
+    { label: 'App Registry', to: '/admin/apps', icon: Grid, roles: ['Owner', 'Manager', 'Read-only'] },
+    { label: 'Health', to: '/admin/health', icon: Activity, roles: ['Owner', 'Manager', 'Read-only'] },
+    { label: 'Integrations', to: '/admin/integrations', icon: KeyRound, roles: ['Owner', 'Manager'] },
+    { label: 'Content', to: '/admin/content', icon: FileEdit, roles: ['Owner', 'Manager', 'Read-only'] },
+    { label: 'Contact Messages', to: '/admin/contact', icon: Inbox, roles: ['Owner', 'Manager', 'Team', 'Read-only'] },
+    { label: 'Templates', to: '/admin/templates', icon: Mail, roles: ['Owner', 'Manager'] },
+    { label: 'Users & Audit', to: '/admin/users', icon: Users, roles: ['Owner'] },
+    { label: 'Settings', to: '/admin/settings', icon: Settings, roles: ['Owner', 'Manager', 'Team', 'Read-only'] },
+  ];
+  const navItems = allNavItems.filter((item) => item.roles.includes(user.role));
 
   const navList = (
     <nav aria-label="Admin sidebar" className="flex-1 space-y-1 px-3 py-4">

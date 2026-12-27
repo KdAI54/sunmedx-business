@@ -9,6 +9,13 @@ import { db, formatIstDateTime, initDatabase } from './server/db.ts';
 import { getClientIp } from './server/auth.ts';
 import { escapeHtml, sendEnquiryAcknowledgement, sendTransactionalEmail } from './server/email.ts';
 import { createAdminRouter } from './server/adminRoutes.ts';
+import {
+  emitWebhookEvent,
+  getBusinessSettings,
+  startHealthCheckScheduler,
+  verifyAppApiKey,
+  verifyWebhookSignature,
+} from './server/hubServices.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +25,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 // Initialize persistent SQLite schema, default templates, optional env Owner, and optional SEED_DEMO
 initDatabase();
+startHealthCheckScheduler();
 
 // Sliding-window in-memory IP rate limiter for public forms (max 6 submissions per 15 minutes per IP)
 const RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -93,6 +101,134 @@ async function createApp() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok', service: 'sunmedx-portal' });
+  });
+
+  // Public read-only Hub endpoints (no PII, non-hidden apps only, published content only)
+  app.get('/api/public/settings', (_req: Request, res: Response) => {
+    const s = getBusinessSettings();
+    return res.json({
+      ok: true,
+      settings: {
+        brand_name: s.brand_name,
+        legal_entity: s.legal_entity,
+        gst_number: s.gst_number,
+        address: s.address,
+        phone: s.phone,
+        email: s.email,
+        billing_email: s.billing_email,
+        jurisdiction: s.jurisdiction,
+        support_hours: s.support_hours,
+        updated_at: s.updated_at,
+      },
+    });
+  });
+
+  app.get('/api/public/apps', (_req: Request, res: Response) => {
+    const apps = db
+      .prepare(
+        `SELECT id, name, slug, tagline, short_description, url, icon, category, status, sort_order, launch_note
+         FROM app_registry
+         WHERE status != 'Hidden'
+         ORDER BY sort_order ASC, name ASC`
+      )
+      .all();
+    return res.json({ ok: true, apps });
+  });
+
+  app.get('/api/public/content', (_req: Request, res: Response) => {
+    const rows = db
+      .prepare(
+        `SELECT slug, content_type, title, version_number, body_json, last_updated, published_at
+         FROM content_versions
+         WHERE status = 'published'`
+      )
+      .all() as {
+      slug: string;
+      content_type: string;
+      title: string;
+      version_number: number;
+      body_json: string;
+      last_updated: string;
+      published_at: string;
+    }[];
+
+    const content: Record<string, unknown> = {};
+    for (const r of rows) {
+      let body: unknown = [];
+      try {
+        body = JSON.parse(r.body_json || '[]');
+      } catch {
+        body = [];
+      }
+      content[r.slug] = {
+        slug: r.slug,
+        content_type: r.content_type,
+        title: r.title,
+        version_number: r.version_number,
+        body,
+        last_updated: r.last_updated,
+        published_at: r.published_at,
+      };
+    }
+    return res.json({ ok: true, content });
+  });
+
+  // Inter-App API v1 (per-app API key via X-API-Key; no shared database access)
+  const requireInterAppKey = (req: Request, res: Response, next: express.NextFunction) => {
+    const apiKey = String(req.headers['x-api-key'] || '').trim();
+    const match = verifyAppApiKey(apiKey);
+    if (!match) {
+      return res.status(401).json({ ok: false, error: 'Valid X-API-Key required.' });
+    }
+    (req as Request & { appAuth?: typeof match }).appAuth = match;
+    return next();
+  };
+
+  app.get('/api/v1/apps', requireInterAppKey, (_req: Request, res: Response) => {
+    const apps = db
+      .prepare('SELECT id, name, slug, tagline, url, category, status, sort_order, launch_note FROM app_registry ORDER BY sort_order ASC')
+      .all();
+    return res.json({ ok: true, apps });
+  });
+
+  app.get('/api/v1/leads/:id', requireInterAppKey, (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 60);
+    const lead = db
+      .prepare(
+        'SELECT id, hospital, contact_name, email, phone, enquiry_type, stage, customer_id, created_at FROM leads WHERE id = ?'
+      )
+      .get(id);
+    if (!lead) return res.status(404).json({ ok: false, error: 'Lead not found.' });
+    return res.json({ ok: true, lead });
+  });
+
+  app.get('/api/v1/customers/:id', requireInterAppKey, (req: Request, res: Response) => {
+    const id = cleanStr(req.params.id, 60);
+    const customer = db
+      .prepare(
+        'SELECT id, organisation, primary_email, primary_phone, city, source, apps_enabled_json, created_at FROM customers WHERE id = ?'
+      )
+      .get(id) as Record<string, unknown> | undefined;
+    if (!customer) return res.status(404).json({ ok: false, error: 'Customer not found.' });
+    return res.json({
+      ok: true,
+      customer: {
+        ...customer,
+        apps_enabled: JSON.parse(String(customer.apps_enabled_json || '[]')),
+      },
+    });
+  });
+
+  app.post('/api/v1/webhooks/verify', (req: Request, res: Response) => {
+    const secret = cleanStr(req.body?.secret, 200);
+    const timestamp = cleanStr(req.body?.timestamp, 40);
+    const rawBody = typeof req.body?.rawBody === 'string' ? req.body.rawBody : '';
+    const signature = cleanStr(req.body?.signature, 160);
+    if (!secret || !timestamp || !rawBody || !signature) {
+      return res.status(400).json({ ok: false, error: 'secret, timestamp, rawBody, and signature are required.' });
+    }
+    const valid = verifyWebhookSignature(secret, timestamp, rawBody, signature);
+    return res.json({ ok: true, valid });
   });
 
   // Mount private authenticated Admin API
@@ -200,10 +336,11 @@ async function createApp() {
         );
 
         // 1. Send alert email to LEAD_ALERT_TO_EMAIL
+        const biz = getBusinessSettings();
         const alertTo = process.env.LEAD_ALERT_TO_EMAIL?.trim() || '';
         const alertHtml = `
           <div style="font-family: Arial, sans-serif; color: #0f172a; max-width: 640px;">
-            <h2 style="color: #1F1F6B; margin-bottom: 8px;">New SunMedX Portal Enquiry (${escapeHtml(referenceId)})</h2>
+            <h2 style="color: #1F1F6B; margin-bottom: 8px;">New ${escapeHtml(biz.brand_name)} Portal Enquiry (${escapeHtml(referenceId)})</h2>
             <p style="color: #475569; margin-top: 0;">Received at ${escapeHtml(formatIstDateTime())} from <strong>${escapeHtml(sourcePage)}</strong>${dupRow ? ` · <strong>Possible duplicate of ${escapeHtml(dupRow.id)}</strong>` : ''}</p>
             <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
               <tr><td style="padding: 8px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Enquiry Type</td><td style="padding: 8px; border-bottom: 1px solid #e2e8f0;">${escapeHtml(storedEnquiryType)}</td></tr>
@@ -230,7 +367,7 @@ async function createApp() {
           try {
             alertResult = await sendTransactionalEmail({
               to: alertTo,
-              subject: `[SunMedX Enquiry] ${storedEnquiryType} - ${hospital} (${referenceId})`,
+              subject: `[${biz.brand_name} Enquiry] ${storedEnquiryType} - ${hospital} (${referenceId})`,
               html: alertHtml,
               replyTo: email,
               attachment: file
@@ -255,6 +392,20 @@ async function createApp() {
           enquiryType: storedEnquiryType,
           modelAndQuantity,
         });
+
+        // 3. Emit signed lead.created webhook to subscribed apps
+        emitWebhookEvent('lead.created', {
+          id: referenceId,
+          hospital,
+          contactName,
+          email,
+          phone,
+          enquiryType: storedEnquiryType,
+          deliveryCity,
+          sourcePage,
+          duplicateOfId: dupRow?.id || '',
+          createdAt: now,
+        }).catch(() => {});
 
         return res.json({
           ok: true,
@@ -289,15 +440,38 @@ async function createApp() {
 
       const email = cleanStr(req.body?.email, 160);
       const hospital = cleanStr(req.body?.hospital, 160);
+      const appSlug = cleanStr(req.body?.appSlug, 60).toLowerCase().replace(/[^a-z0-9-]+/g, '');
+      const hasConsent = req.body?.consent === undefined ? true : Boolean(req.body.consent);
       const rawModules = Array.isArray(req.body?.modules) ? req.body.modules : [];
       const modules = rawModules
         .map((m: unknown) => cleanStr(m, 80))
         .filter((m: string) => ALLOWED_WAITLIST_MODULES.has(m))
-        .slice(0, 4);
+        .slice(0, 6);
 
       if (!isValidEmail(email)) {
         return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
       }
+      if (!hasConsent) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Please tick the consent box to receive launch notifications.',
+        });
+      }
+
+      let resolvedAppName = '';
+      if (appSlug) {
+        const appRow = db
+          .prepare("SELECT name, slug FROM app_registry WHERE slug = ? AND status != 'Hidden'")
+          .get(appSlug) as { name: string; slug: string } | undefined;
+        if (!appRow) {
+          return res.status(400).json({ ok: false, error: 'Selected digital solution was not found.' });
+        }
+        resolvedAppName = appRow.name;
+        if (modules.length === 0) {
+          modules.push(appRow.name);
+        }
+      }
+
       if (modules.length === 0) {
         return res
           .status(400)
@@ -306,9 +480,17 @@ async function createApp() {
 
       const id = `WL-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
       db.prepare(`
-        INSERT INTO waitlist_signups (id, email, hospital, modules_json, created_at)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(id, email, hospital, JSON.stringify(modules), new Date().toISOString());
+        INSERT INTO waitlist_signups (id, email, hospital, app_slug, modules_json, consent, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        id,
+        email,
+        hospital,
+        appSlug,
+        JSON.stringify(modules),
+        hasConsent ? 1 : 0,
+        new Date().toISOString()
+      );
 
       const alertTo = process.env.LEAD_ALERT_TO_EMAIL?.trim() || '';
       const html = `
@@ -317,6 +499,8 @@ async function createApp() {
           <p>Received at ${escapeHtml(formatIstDateTime())}</p>
           <p><strong>Email:</strong> ${escapeHtml(email)}</p>
           <p><strong>Hospital / Clinic:</strong> ${escapeHtml(hospital || '-')}</p>
+          ${resolvedAppName ? `<p><strong>App:</strong> ${escapeHtml(resolvedAppName)}</p>` : ''}
+          <p><strong>Consent recorded:</strong> ${hasConsent ? 'Yes' : 'No'}</p>
           <p><strong>Selected modules:</strong></p>
           <ul>${modules.map((m: string) => `<li>${escapeHtml(m)}</li>`).join('')}</ul>
         </div>

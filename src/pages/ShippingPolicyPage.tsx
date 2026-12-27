@@ -4,7 +4,7 @@ import { BUSINESS_INFO } from '../constants/business';
 
 export const ShippingPolicyPage: React.FC = () => {
   return (
-    <PolicyLayout title="Shipping, Delivery & Returns Policy">
+    <PolicyLayout title="Shipping, Delivery & Returns Policy" slug="shipping-policy">
       <section className="space-y-2">
         <h2 className="text-lg font-bold text-[#1F1F6B] dark:text-white">1. Dispatch &amp; Delivery Coverage</h2>
         <p>

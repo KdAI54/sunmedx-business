@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, ExternalLink } from 'lucide-react';
 import { BUSINESS_INFO } from '../constants/business';
+import { useHubPublic } from '../lib/hubPublic';
 import { DashboardPreviewTabs } from '../components/DashboardPreviewTabs';
 import { EnquiryForm } from '../components/EnquiryForm';
 
@@ -77,6 +78,18 @@ const PRICING_TIERS = [
 ];
 
 export const SolutionsPage: React.FC = () => {
+  const { content, apps } = useHubPublic();
+  const cmmsApp = apps.find((a) => a.slug === 'cmms');
+  const cmmsUrl = cmmsApp?.url || BUSINESS_INFO.cmmsDemoUrl;
+  const publishedPricing = content['pricing']?.body;
+  const pricingTiers =
+    Array.isArray(publishedPricing) && publishedPricing.length > 0
+      ? (publishedPricing as typeof PRICING_TIERS)
+      : PRICING_TIERS;
+  const publishedFaqs = Array.isArray(content['faqs']?.body)
+    ? (content['faqs'].body as { question?: string; answer?: string }[])
+    : [];
+
   function scrollToForm() {
     const el = document.getElementById('enquiry-form');
     if (el) {
@@ -116,7 +129,7 @@ export const SolutionsPage: React.FC = () => {
               14-day sandbox trial
             </button>
             <a
-              href={BUSINESS_INFO.cmmsDemoUrl}
+              href={cmmsUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-[44px] items-center gap-1.5 px-3 text-sm font-semibold text-[#1F1F6B] hover:text-[#D9232D] dark:text-slate-200 dark:hover:text-[#D9232D]"
@@ -172,7 +185,7 @@ export const SolutionsPage: React.FC = () => {
           </div>
 
           <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
-            {PRICING_TIERS.map((tier) => (
+            {pricingTiers.map((tier) => (
               <div
                 key={tier.name}
                 className={`flex flex-col justify-between rounded-2xl border p-6 sm:p-8 ${
@@ -249,6 +262,30 @@ export const SolutionsPage: React.FC = () => {
             </p>
           </div>
         </section>
+
+        {/* Published FAQs */}
+        {publishedFaqs.length > 0 && (
+          <section className="mt-14">
+            <h2 className="text-2xl font-bold text-[#1F1F6B] dark:text-white">
+              Frequently asked questions
+            </h2>
+            <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+              {publishedFaqs.map((faq, idx) => (
+                <div
+                  key={`${faq.question || 'faq'}-${idx}`}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#121629]"
+                >
+                  <h3 className="text-base font-bold text-[#1F1F6B] dark:text-white">
+                    {faq.question}
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                    {faq.answer}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Enquiry Form */}
         <div className="mt-14">

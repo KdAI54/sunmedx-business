@@ -1,6 +1,6 @@
 export const BUSINESS_INFO = {
   brandName: 'SunMedX',
-  legalName: '[LEGAL ENTITY NAME]',
+  legalName: 'R K Enterprises',
   address: '[REGISTERED OFFICE ADDRESS, CITY, STATE, PIN CODE]',
   gstNumber: '[GSTIN NUMBER]',
   phone: '[PHONE / WHATSAPP NUMBER]',

@@ -14,12 +14,16 @@ import {
   clearLoginFailures,
   clearSessionCookie,
   createSessionToken,
+  createTotpChallengeToken,
   getClientIp,
   recordLoginFailure,
   requireAdminAuth,
+  requireNotReadOnly,
   requireOwnerRole,
+  requireRoles,
   resolveSessionUser,
   setSessionCookie,
+  verifyTotpChallengeToken,
   writeAuditLog,
 } from './auth.ts';
 import {
@@ -29,6 +33,8 @@ import {
   sendTransactionalEmail,
   textToHtmlParagraphs,
 } from './email.ts';
+import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from './totp.ts';
+import { mountHubRoutes } from './hubRoutes.ts';
 
 const VALID_STAGES = new Set([
   'New',
@@ -49,7 +55,14 @@ const VALID_LOST_REASONS = new Set([
 ]);
 
 const VALID_QUOTE_STATUSES = new Set(['Draft', 'Sent', 'Accepted', 'Rejected']);
-const VALID_TEMPLATE_KEYS = new Set(['acknowledgement', 'quote_followup', 'thank_you_won']);
+const VALID_ROLES = new Set<AdminRole>(['Owner', 'Manager', 'Team', 'Read-only']);
+const VALID_TEMPLATE_KEYS = new Set([
+  'acknowledgement',
+  'quote_followup',
+  'thank_you_won',
+  'whatsapp_intro',
+  'sms_reminder',
+]);
 
 function cleanStr(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
@@ -175,7 +188,15 @@ export function createAdminRouter() {
 
     return res.json({
       ok: true,
-      user: { id, name, email, role: 'Owner', mustChangePassword: false },
+      user: {
+        id,
+        name,
+        email,
+        role: 'Owner',
+        mustChangePassword: false,
+        totpEnabled: false,
+        appAccessGrants: [],
+      },
     });
   });
 
@@ -199,7 +220,9 @@ export function createAdminRouter() {
 
     const userRow = db
       .prepare(
-        'SELECT id, name, email, password_hash, role, must_change_password, is_active FROM admin_users WHERE email = ?'
+        `SELECT id, name, email, password_hash, role, must_change_password, is_active,
+                totp_enabled, totp_secret, app_access_grants_json, sso_provider, sso_subject
+         FROM admin_users WHERE email = ?`
       )
       .get(email) as
       | {
@@ -210,6 +233,11 @@ export function createAdminRouter() {
           role: AdminRole;
           must_change_password: number;
           is_active: number;
+          totp_enabled: number;
+          totp_secret: string;
+          app_access_grants_json: string;
+          sso_provider: string;
+          sso_subject: string;
         }
       | undefined;
 
@@ -234,6 +262,16 @@ export function createAdminRouter() {
       });
     }
 
+    // Require 2FA TOTP challenge for Owner accounts that already enabled 2FA
+    if (userRow.role === 'Owner' && userRow.totp_enabled === 1 && userRow.totp_secret) {
+      const challengeToken = createTotpChallengeToken(userRow.id);
+      return res.json({
+        ok: true,
+        requiresTotp: true,
+        challengeToken,
+      });
+    }
+
     clearLoginFailures(ip, email);
     const token = createSessionToken({ id: userRow.id, role: userRow.role });
     setSessionCookie(res, token);
@@ -248,6 +286,13 @@ export function createAdminRouter() {
       details: `Signed in from IP ${ip}`,
     });
 
+    let appAccessGrants: string[] = [];
+    try {
+      appAccessGrants = JSON.parse(userRow.app_access_grants_json || '[]');
+    } catch {
+      appAccessGrants = [];
+    }
+
     return res.json({
       ok: true,
       user: {
@@ -256,6 +301,120 @@ export function createAdminRouter() {
         email: userRow.email,
         role: userRow.role,
         mustChangePassword: userRow.must_change_password === 1,
+        totpEnabled: userRow.totp_enabled === 1,
+        appAccessGrants: Array.isArray(appAccessGrants) ? appAccessGrants : [],
+        ssoProvider: userRow.sso_provider || '',
+        ssoSubject: userRow.sso_subject || '',
+      },
+    });
+  });
+
+  // 3b. Verify 2FA TOTP code after password login
+  router.post('/login/verify-2fa', (req: AuthenticatedRequest, res: Response) => {
+    const ip = getClientIp(req);
+    const challengeToken = cleanStr(req.body?.challengeToken, 600);
+    const code = cleanStr(req.body?.code, 12).replace(/\s+/g, '');
+
+    if (!challengeToken || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ ok: false, error: 'Enter the 6-digit authenticator code.' });
+    }
+
+    const userId = verifyTotpChallengeToken(challengeToken);
+    if (!userId) {
+      return res.status(401).json({
+        ok: false,
+        error: '2FA challenge expired. Please sign in with email and password again.',
+      });
+    }
+
+    const userRow = db
+      .prepare(
+        `SELECT id, name, email, role, must_change_password, is_active, totp_enabled, totp_secret,
+                app_access_grants_json, sso_provider, sso_subject
+         FROM admin_users WHERE id = ?`
+      )
+      .get(userId) as
+      | {
+          id: string;
+          name: string;
+          email: string;
+          role: AdminRole;
+          must_change_password: number;
+          is_active: number;
+          totp_enabled: number;
+          totp_secret: string;
+          app_access_grants_json: string;
+          sso_provider: string;
+          sso_subject: string;
+        }
+      | undefined;
+
+    if (!userRow || userRow.is_active !== 1 || !userRow.totp_secret) {
+      return res.status(401).json({ ok: false, error: 'Invalid account state for 2FA.' });
+    }
+
+    const lockout = checkLoginLockout(ip, userRow.email);
+    if (lockout.locked) {
+      return res.status(429).json({
+        ok: false,
+        error: `Too many failed attempts. Locked for ${lockout.remainingMinutes} minute(s).`,
+      });
+    }
+
+    if (!verifyTotpCode(userRow.totp_secret, code)) {
+      const failState = recordLoginFailure(ip, userRow.email);
+      writeAuditLog({
+        actorId: userRow.id,
+        actorEmail: userRow.email,
+        actorName: userRow.name,
+        action: 'TOTP_FAILED',
+        details: `Failed 2FA attempt from IP ${ip}`,
+      });
+      if (failState.lockedNow) {
+        return res.status(429).json({
+          ok: false,
+          error: '5 failed attempts. Locked for 15 minutes.',
+        });
+      }
+      return res.status(401).json({
+        ok: false,
+        error: `Invalid authenticator code. ${failState.remainingAttempts} attempt(s) remaining.`,
+      });
+    }
+
+    clearLoginFailures(ip, userRow.email);
+    const token = createSessionToken({ id: userRow.id, role: userRow.role });
+    setSessionCookie(res, token);
+
+    writeAuditLog({
+      actorId: userRow.id,
+      actorEmail: userRow.email,
+      actorName: userRow.name,
+      action: 'LOGIN',
+      targetType: 'admin_user',
+      targetId: userRow.id,
+      details: `Signed in with 2FA TOTP from IP ${ip}`,
+    });
+
+    let appAccessGrants: string[] = [];
+    try {
+      appAccessGrants = JSON.parse(userRow.app_access_grants_json || '[]');
+    } catch {
+      appAccessGrants = [];
+    }
+
+    return res.json({
+      ok: true,
+      user: {
+        id: userRow.id,
+        name: userRow.name,
+        email: userRow.email,
+        role: userRow.role,
+        mustChangePassword: userRow.must_change_password === 1,
+        totpEnabled: userRow.totp_enabled === 1,
+        appAccessGrants: Array.isArray(appAccessGrants) ? appAccessGrants : [],
+        ssoProvider: userRow.sso_provider || '',
+        ssoSubject: userRow.sso_subject || '',
       },
     });
   });
@@ -329,8 +488,85 @@ export function createAdminRouter() {
     }
   );
 
-  // All routes below require authenticated session with forced password change already completed
+  // 5b. TOTP 2FA Setup & Enable (mandatory for Owner before Hub access)
+  router.post(
+    '/2fa/setup',
+    requireAdminAuth(true),
+    (req: AuthenticatedRequest, res: Response) => {
+      const user = req.adminUser!;
+      const existing = db
+        .prepare('SELECT totp_secret, totp_enabled FROM admin_users WHERE id = ?')
+        .get(user.id) as { totp_secret: string; totp_enabled: number } | undefined;
+
+      if (!existing) {
+        return res.status(404).json({ ok: false, error: 'User not found.' });
+      }
+      if (existing.totp_enabled === 1) {
+        return res.status(400).json({ ok: false, error: '2FA is already enabled for this account.' });
+      }
+
+      const secret = existing.totp_secret || generateTotpSecret();
+      db.prepare('UPDATE admin_users SET totp_secret = ?, updated_at = ? WHERE id = ?').run(
+        secret,
+        new Date().toISOString(),
+        user.id
+      );
+
+      const otpauthUri = buildOtpAuthUri(user.email, secret, 'SunMedX Hub');
+
+      return res.json({ ok: true, secret, otpauthUri });
+    }
+  );
+
+  router.post(
+    '/2fa/enable',
+    requireAdminAuth(true),
+    (req: AuthenticatedRequest, res: Response) => {
+      const user = req.adminUser!;
+      const code = cleanStr(req.body?.code, 12).replace(/\s+/g, '');
+      if (!/^\d{6}$/.test(code)) {
+        return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from your authenticator app.' });
+      }
+
+      const row = db
+        .prepare('SELECT totp_secret FROM admin_users WHERE id = ?')
+        .get(user.id) as { totp_secret: string } | undefined;
+
+      if (!row?.totp_secret) {
+        return res.status(400).json({ ok: false, error: 'Start 2FA setup first.' });
+      }
+
+      if (!verifyTotpCode(row.totp_secret, code)) {
+        return res.status(401).json({ ok: false, error: 'Invalid verification code. Check your clock and try again.' });
+      }
+
+      db.prepare('UPDATE admin_users SET totp_enabled = 1, updated_at = ? WHERE id = ?').run(
+        new Date().toISOString(),
+        user.id
+      );
+
+      writeAuditLog({
+        actorId: user.id,
+        actorEmail: user.email,
+        actorName: user.name,
+        action: 'TOTP_ENABLED',
+        targetType: 'admin_user',
+        targetId: user.id,
+        details: 'Two-factor authentication (TOTP) enabled',
+      });
+
+      return res.json({
+        ok: true,
+        user: { ...user, totpEnabled: true },
+      });
+    }
+  );
+
+  // All routes below require authenticated session with forced password change & Owner 2FA completed
   router.use(requireAdminAuth(false));
+
+  // Mount Hub Admin routes (Business Settings, App Registry, Waitlist, Customers, Connect Messaging, Health, Integrations, Content, GDPR Erasure)
+  mountHubRoutes(router);
 
   // 6. Dashboard Analytics & Needs Attention
   router.get('/dashboard', (req: AuthenticatedRequest, res: Response) => {
@@ -499,6 +735,18 @@ export function createAdminRouter() {
       db.prepare('SELECT COUNT(*) as cnt FROM followups WHERE is_done = 0').get() as { cnt: number }
     ).cnt;
 
+    const waitlistSignups = (
+      db.prepare('SELECT COUNT(*) as cnt FROM waitlist_signups').get() as { cnt: number }
+    ).cnt;
+
+    const appsLive = (
+      db.prepare("SELECT COUNT(*) as cnt FROM app_registry WHERE status = 'Live'").get() as { cnt: number }
+    ).cnt;
+
+    const appsDown = (
+      db.prepare("SELECT COUNT(*) as cnt FROM app_registry WHERE health_status = 'down'").get() as { cnt: number }
+    ).cnt;
+
     return res.json({
       ok: true,
       kpis: {
@@ -509,6 +757,9 @@ export function createAdminRouter() {
         wonThisMonthCount,
         quotedValueInr,
         wonValueInr,
+        waitlistSignups,
+        appsLive,
+        appsDown,
       },
       funnel,
       lostCount,
@@ -579,7 +830,9 @@ export function createAdminRouter() {
         `SELECT id, hospital, contact_name, role, phone, email, enquiry_type, device_make,
                 model_and_quantity, required_by_date, delivery_city, message, attachment_name,
                 source_page, stage, lost_reason, owner_id, owner_name, quote_amount,
-                next_followup_at, first_contacted_at, duplicate_of_id, created_at, updated_at
+                next_followup_at, first_contacted_at, duplicate_of_id,
+                consent_email, consent_whatsapp, consent_sms, customer_id,
+                created_at, updated_at
          FROM leads ${whereClause}
          ORDER BY created_at DESC LIMIT 500`
       )
@@ -600,8 +853,8 @@ export function createAdminRouter() {
     return res.json({ ok: true, leads, owners, cities });
   });
 
-  // CSV Export (Owner only)
-  router.get('/leads/export', requireOwnerRole, (req: AuthenticatedRequest, res: Response) => {
+  // CSV Export (Owner & Manager)
+  router.get('/leads/export', requireRoles('Owner', 'Manager'), (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const rows = db
       .prepare(
@@ -685,7 +938,9 @@ export function createAdminRouter() {
         `SELECT id, hospital, contact_name, role, phone, email, enquiry_type, device_make,
                 model_and_quantity, required_by_date, delivery_city, message, attachment_name,
                 source_page, stage, lost_reason, owner_id, owner_name, quote_amount,
-                next_followup_at, first_contacted_at, duplicate_of_id, created_at, updated_at
+                next_followup_at, first_contacted_at, duplicate_of_id,
+                consent_email, consent_whatsapp, consent_sms, customer_id,
+                created_at, updated_at
          FROM leads WHERE id = ?`
       )
       .get(id) as Record<string, unknown> | undefined;
@@ -706,6 +961,9 @@ export function createAdminRouter() {
     const emails = db
       .prepare('SELECT * FROM email_logs WHERE lead_id = ? ORDER BY created_at DESC')
       .all(id);
+    const messages = db
+      .prepare("SELECT * FROM message_logs WHERE entity_type = 'lead' AND entity_id = ? ORDER BY created_at DESC LIMIT 100")
+      .all(id);
 
     // Find linked duplicates
     const normalizedPhone = String(lead.phone || '').replace(/\D/g, '').slice(-10);
@@ -720,11 +978,17 @@ export function createAdminRouter() {
 
     return res.json({
       ok: true,
-      lead,
+      lead: {
+        ...lead,
+        consent_email: Number(lead.consent_email ?? 1) === 1,
+        consent_whatsapp: Number(lead.consent_whatsapp ?? 0) === 1,
+        consent_sms: Number(lead.consent_sms ?? 0) === 1,
+      },
       notes,
       quotes,
       followups,
       emails,
+      messages,
       relatedDuplicates,
     });
   });
@@ -749,7 +1013,7 @@ export function createAdminRouter() {
   });
 
   // Update Lead (stage, lostReason, owner, quoteAmount, nextFollowupAt)
-  router.patch('/leads/:id', (req: AuthenticatedRequest, res: Response) => {
+  router.patch('/leads/:id', requireNotReadOnly, (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const id = cleanStr(req.params.id, 60);
     const existing = db.prepare('SELECT * FROM leads WHERE id = ?').get(id) as
@@ -854,7 +1118,7 @@ export function createAdminRouter() {
   });
 
   // Bulk Lead Actions
-  router.post('/leads/bulk', (req: AuthenticatedRequest, res: Response) => {
+  router.post('/leads/bulk', requireNotReadOnly, (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const leadIds = Array.isArray(req.body?.leadIds)
       ? req.body.leadIds.map((id: unknown) => cleanStr(id, 60)).filter(Boolean).slice(0, 100)
@@ -966,7 +1230,7 @@ export function createAdminRouter() {
   });
 
   // Add Lead Note
-  router.post('/leads/:id/notes', (req: AuthenticatedRequest, res: Response) => {
+  router.post('/leads/:id/notes', requireNotReadOnly, (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const leadId = cleanStr(req.params.id, 60);
     const body = cleanStr(req.body?.body, 2000);
@@ -1000,7 +1264,7 @@ export function createAdminRouter() {
   });
 
   // Send Email from Admin (using editable template or custom content)
-  router.post('/leads/:id/email', async (req: AuthenticatedRequest, res: Response) => {
+  router.post('/leads/:id/email', requireNotReadOnly, async (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const leadId = cleanStr(req.params.id, 60);
     const templateKey = cleanStr(req.body?.templateKey, 40) || 'quote_followup';
@@ -1115,7 +1379,7 @@ export function createAdminRouter() {
     return res.json({ ok: true, quotes });
   });
 
-  router.post('/quotes', (req: AuthenticatedRequest, res: Response) => {
+  router.post('/quotes', requireNotReadOnly, (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const leadId = cleanStr(req.body?.leadId, 60);
     const validityDate = cleanStr(req.body?.validityDate, 20) || formatIstDate(new Date(Date.now() + 14 * 86400 * 1000));
@@ -1201,7 +1465,7 @@ export function createAdminRouter() {
     return res.json({ ok: true, id: quoteId });
   });
 
-  router.patch('/quotes/:id', (req: AuthenticatedRequest, res: Response) => {
+  router.patch('/quotes/:id', requireNotReadOnly, (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const id = cleanStr(req.params.id, 60);
     const existing = db.prepare('SELECT * FROM quotes WHERE id = ?').get(id) as
@@ -1283,7 +1547,7 @@ export function createAdminRouter() {
     return res.json({ ok: true, followups });
   });
 
-  router.post('/followups', (req: AuthenticatedRequest, res: Response) => {
+  router.post('/followups', requireNotReadOnly, (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const leadId = cleanStr(req.body?.leadId, 60);
     const title = cleanStr(req.body?.title, 200);
@@ -1322,7 +1586,7 @@ export function createAdminRouter() {
     return res.json({ ok: true, id });
   });
 
-  router.patch('/followups/:id', (req: AuthenticatedRequest, res: Response) => {
+  router.patch('/followups/:id', requireNotReadOnly, (req: AuthenticatedRequest, res: Response) => {
     const id = cleanStr(req.params.id, 60);
     const existing = db.prepare('SELECT * FROM followups WHERE id = ?').get(id) as
       | Record<string, unknown>
@@ -1359,7 +1623,7 @@ export function createAdminRouter() {
     return res.json({ ok: true, signups });
   });
 
-  router.get('/notify/export', requireOwnerRole, (req: AuthenticatedRequest, res: Response) => {
+  router.get('/notify/export', requireRoles('Owner', 'Manager'), (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const rows = db
       .prepare('SELECT id, email, hospital, modules_json, created_at FROM waitlist_signups ORDER BY created_at DESC')
@@ -1403,7 +1667,7 @@ export function createAdminRouter() {
     return res.json({ ok: true, templates });
   });
 
-  router.put('/templates/:key', (req: AuthenticatedRequest, res: Response) => {
+  router.put('/templates/:key', requireRoles('Owner', 'Manager'), requireNotReadOnly, (req: AuthenticatedRequest, res: Response) => {
     const user = req.adminUser!;
     const key = cleanStr(req.params.key, 40);
     if (!VALID_TEMPLATE_KEYS.has(key)) {
@@ -1433,11 +1697,26 @@ export function createAdminRouter() {
 
   // 12. User Management & Audit Logs (Owner only)
   router.get('/users', requireOwnerRole, (_req: AuthenticatedRequest, res: Response) => {
-    const users = db
+    const rows = db
       .prepare(
-        'SELECT id, name, email, role, must_change_password, is_active, created_at, updated_at FROM admin_users ORDER BY created_at ASC'
+        `SELECT id, name, email, role, must_change_password, is_active, totp_enabled,
+                app_access_grants_json, sso_provider, sso_subject, created_at, updated_at
+         FROM admin_users ORDER BY created_at ASC`
       )
-      .all();
+      .all() as Record<string, unknown>[];
+    const users = rows.map((u) => {
+      let grants: string[] = [];
+      try {
+        grants = JSON.parse(String(u.app_access_grants_json || '[]'));
+      } catch {
+        grants = [];
+      }
+      return {
+        ...u,
+        totp_enabled: Number(u.totp_enabled || 0) === 1,
+        app_access_grants: Array.isArray(grants) ? grants : [],
+      };
+    });
     return res.json({ ok: true, users });
   });
 
@@ -1447,6 +1726,11 @@ export function createAdminRouter() {
     const email = cleanStr(req.body?.email, 160).toLowerCase();
     const role = cleanStr(req.body?.role, 20) as AdminRole;
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const appAccessGrants = Array.isArray(req.body?.appAccessGrants)
+      ? req.body.appAccessGrants.map((s: unknown) => cleanStr(s, 60)).filter(Boolean)
+      : [];
+    const ssoProvider = cleanStr(req.body?.ssoProvider, 60);
+    const ssoSubject = cleanStr(req.body?.ssoSubject, 160);
 
     if (name.length < 2) {
       return res.status(400).json({ ok: false, error: 'Name is required.' });
@@ -1454,8 +1738,8 @@ export function createAdminRouter() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ ok: false, error: 'Valid email is required.' });
     }
-    if (role !== 'Owner' && role !== 'Team') {
-      return res.status(400).json({ ok: false, error: 'Role must be Owner or Team.' });
+    if (!VALID_ROLES.has(role)) {
+      return res.status(400).json({ ok: false, error: 'Role must be Owner, Manager, Team, or Read-only.' });
     }
     if (password.length < 10) {
       return res.status(400).json({ ok: false, error: 'Initial password must be at least 10 characters.' });
@@ -1469,9 +1753,22 @@ export function createAdminRouter() {
     const id = `USR-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
     const now = new Date().toISOString();
     db.prepare(`
-      INSERT INTO admin_users (id, name, email, password_hash, role, must_change_password, is_active, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)
-    `).run(id, name, email, hashPassword(password), role, now, now);
+      INSERT INTO admin_users (
+        id, name, email, password_hash, role, must_change_password, is_active,
+        totp_secret, totp_enabled, app_access_grants_json, sso_provider, sso_subject, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 1, 1, '', 0, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      name,
+      email,
+      hashPassword(password),
+      role,
+      JSON.stringify(appAccessGrants),
+      ssoProvider,
+      ssoSubject,
+      now,
+      now
+    );
 
     writeAuditLog({
       actorId: actor.id,
@@ -1490,7 +1787,15 @@ export function createAdminRouter() {
     const actor = req.adminUser!;
     const id = cleanStr(req.params.id, 60);
     const existing = db.prepare('SELECT * FROM admin_users WHERE id = ?').get(id) as
-      | { id: string; email: string; role: AdminRole; is_active: number }
+      | {
+          id: string;
+          email: string;
+          role: AdminRole;
+          is_active: number;
+          app_access_grants_json: string;
+          sso_provider: string;
+          sso_subject: string;
+        }
       | undefined;
 
     if (!existing) {
@@ -1500,23 +1805,39 @@ export function createAdminRouter() {
       return res.status(400).json({ ok: false, error: 'You cannot deactivate your own account.' });
     }
 
-    const nextRole =
-      req.body?.role === 'Owner' || req.body?.role === 'Team' ? req.body.role : existing.role;
+    const requestedRole = cleanStr(req.body?.role, 20) as AdminRole;
+    const nextRole = VALID_ROLES.has(requestedRole) ? requestedRole : existing.role;
     const nextActive =
       typeof req.body?.isActive === 'boolean' ? (req.body.isActive ? 1 : 0) : existing.is_active;
+    const nextGrants = Array.isArray(req.body?.appAccessGrants)
+      ? JSON.stringify(req.body.appAccessGrants.map((s: unknown) => cleanStr(s, 60)).filter(Boolean))
+      : existing.app_access_grants_json || '[]';
+    const nextSsoProvider =
+      typeof req.body?.ssoProvider === 'string'
+        ? cleanStr(req.body.ssoProvider, 60)
+        : existing.sso_provider || '';
+    const nextSsoSubject =
+      typeof req.body?.ssoSubject === 'string'
+        ? cleanStr(req.body.ssoSubject, 160)
+        : existing.sso_subject || '';
 
     const now = new Date().toISOString();
-    db.prepare('UPDATE admin_users SET role = ?, is_active = ?, updated_at = ? WHERE id = ?').run(
-      nextRole,
-      nextActive,
-      now,
-      id
-    );
+    db.prepare(
+      `UPDATE admin_users
+       SET role = ?, is_active = ?, app_access_grants_json = ?, sso_provider = ?, sso_subject = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(nextRole, nextActive, nextGrants, nextSsoProvider, nextSsoSubject, now, id);
 
     if (typeof req.body?.resetPassword === 'string' && req.body.resetPassword.length >= 10) {
       db.prepare(
         'UPDATE admin_users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?'
       ).run(hashPassword(req.body.resetPassword), now, id);
+    }
+
+    if (req.body?.resetTotp === true) {
+      db.prepare(
+        "UPDATE admin_users SET totp_secret = '', totp_enabled = 0, updated_at = ? WHERE id = ?"
+      ).run(now, id);
     }
 
     writeAuditLog({
@@ -1579,6 +1900,7 @@ export function createAdminRouter() {
           ? 'Resend'
           : 'Not configured',
         leadAlertConfigured: isSet('LEAD_ALERT_TO_EMAIL'),
+        connectConfigured: isSet('CONNECT_API_URL') && isSet('CONNECT_API_KEY'),
         demoSeedingEnabled: process.env.SEED_DEMO === 'true',
         sessionTimeoutHours: 8,
         lockoutPolicy: '5 failed attempts = 15 minutes lockout',
@@ -1586,6 +1908,8 @@ export function createAdminRouter() {
           ADMIN_EMAIL: isSet('ADMIN_EMAIL'),
           ADMIN_PASSWORD: isSet('ADMIN_PASSWORD'),
           SESSION_SECRET: isSet('SESSION_SECRET'),
+          CONNECT_API_URL: isSet('CONNECT_API_URL'),
+          CONNECT_API_KEY: isSet('CONNECT_API_KEY'),
           BREVO_API_KEY: isSet('BREVO_API_KEY'),
           RESEND_API_KEY: isSet('RESEND_API_KEY'),
           LEAD_ALERT_TO_EMAIL: isSet('LEAD_ALERT_TO_EMAIL'),

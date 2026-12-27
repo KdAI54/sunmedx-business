@@ -4,7 +4,7 @@ import { BUSINESS_INFO } from '../constants/business';
 
 export const RefundPolicyPage: React.FC = () => {
   return (
-    <PolicyLayout title="Refund & Cancellation Policy">
+    <PolicyLayout title="Refund & Cancellation Policy" slug="refund-policy">
       <section className="space-y-2">
         <h2 className="text-lg font-bold text-[#1F1F6B] dark:text-white">1. Quote-Based Orders</h2>
         <p>

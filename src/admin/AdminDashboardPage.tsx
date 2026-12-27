@@ -16,6 +16,9 @@ interface DashboardData {
     wonThisMonthCount: number;
     quotedValueInr: number;
     wonValueInr: number;
+    waitlistSignups?: number;
+    appsLive?: number;
+    appsDown?: number;
   };
   funnel: {
     stage: string;
@@ -193,11 +196,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
       {data && (
         <>
-          {/* 7 KPI Cards */}
+          {/* 7 Required Hub KPI Cards */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
               { label: 'New leads today', value: String(data.kpis.newToday), warn: false },
-              { label: 'New this week', value: String(data.kpis.newThisWeek), warn: false },
               {
                 label: 'Uncontacted (>24h)',
                 value: String(data.kpis.uncontactedOver24h),
@@ -205,7 +207,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               },
               { label: 'Quotes sent', value: String(data.kpis.quotesSentCount), warn: false },
               { label: 'Won this month', value: String(data.kpis.wonThisMonthCount), warn: false },
-              { label: 'Quoted value', value: formatInr(data.kpis.quotedValueInr), warn: false },
+              { label: 'Waitlist signups', value: String(data.kpis.waitlistSignups ?? 0), warn: false },
+              { label: 'Apps live', value: String(data.kpis.appsLive ?? 0), warn: false },
+              {
+                label: 'Apps down',
+                value: String(data.kpis.appsDown ?? 0),
+                warn: (data.kpis.appsDown ?? 0) > 0,
+              },
               { label: 'Won value', value: formatInr(data.kpis.wonValueInr), warn: false },
             ].map((kpi) => (
               <div

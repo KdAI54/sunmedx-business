@@ -1,16 +1,26 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import { adminFetch, type AdminUser } from './adminApi';
+import {
+  adminFetch,
+  isExpressBackendActive,
+  setExpressBackendActive,
+  type AdminUser,
+} from './adminApi';
 import { AdminAuthScreen } from './AdminAuthScreen';
 import { AdminShell } from './AdminShell';
 import { AdminDashboardPage } from './AdminDashboardPage';
 import { AdminLeadsPage } from './AdminLeadsPage';
 import { AdminQuotesPage } from './AdminQuotesPage';
 import { AdminFollowupsPage } from './AdminFollowupsPage';
-import { AdminNotifyPage } from './AdminNotifyPage';
 import { AdminTemplatesPage } from './AdminTemplatesPage';
 import { AdminUsersPage } from './AdminUsersPage';
 import { AdminSettingsPage } from './AdminSettingsPage';
+import { AdminAppsPage } from './AdminAppsPage';
+import { AdminCustomersPage } from './AdminCustomersPage';
+import { AdminWaitlistPage } from './AdminWaitlistPage';
+import { AdminHealthPage } from './AdminHealthPage';
+import { AdminIntegrationsPage } from './AdminIntegrationsPage';
+import { AdminContentPage } from './AdminContentPage';
 import { LeadDetailDrawer } from './LeadDetailDrawer';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
@@ -79,10 +89,45 @@ export const AdminRouter: React.FC = () => {
     };
   }, []);
 
+  const probeExpressStatus = useCallback(async (): Promise<{
+    ok: true;
+    initialized: boolean;
+    envConfigured: boolean;
+    authenticated: boolean;
+    user: AdminUser | null;
+  } | null> => {
+    try {
+      const resp = await fetch('/api/admin/status', {
+        credentials: 'include',
+        headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      const ct = resp.headers.get('content-type') || '';
+      if (!resp.ok || !ct.includes('application/json')) return null;
+      const data = await resp.json().catch(() => null);
+      if (data && data.ok === true) {
+        return data;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const loadAuthStatus = useCallback(async () => {
     setStatusLoading(true);
     setBackendError('');
     try {
+      const expressStatus = await probeExpressStatus();
+      if (expressStatus) {
+        setExpressBackendActive(true);
+        setInitialized(Boolean(expressStatus.initialized));
+        setEnvConfigured(Boolean(expressStatus.envConfigured));
+        setUser(expressStatus.user);
+        setAccessDeniedInfo(null);
+        return;
+      }
+
+      setExpressBackendActive(false);
       const ready = await ensureFirebaseInitialized();
       setFirebaseReady(ready);
       if (ready && auth) {
@@ -102,17 +147,9 @@ export const AdminRouter: React.FC = () => {
         return;
       }
 
-      const res = await adminFetch<{
-        ok: true;
-        initialized: boolean;
-        envConfigured: boolean;
-        authenticated: boolean;
-        user: AdminUser | null;
-      }>('/api/admin/status');
-      setInitialized(Boolean(res.initialized));
-      setEnvConfigured(Boolean(res.envConfigured));
-      setUser(res.user);
-      setAccessDeniedInfo(null);
+      throw new Error(
+        'Admin API endpoint returned HTML instead of JSON. Make sure the Node.js server (server.ts) is running for this domain.'
+      );
     } catch (err) {
       setUser(null);
       setBackendError(
@@ -123,13 +160,28 @@ export const AdminRouter: React.FC = () => {
     } finally {
       setStatusLoading(false);
     }
-  }, []);
+  }, [probeExpressStatus]);
 
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | undefined;
 
     (async () => {
+      const expressStatus = await probeExpressStatus();
+      if (!active) return;
+
+      if (expressStatus) {
+        setExpressBackendActive(true);
+        setInitialized(Boolean(expressStatus.initialized));
+        setEnvConfigured(Boolean(expressStatus.envConfigured));
+        setUser(expressStatus.user);
+        setAccessDeniedInfo(null);
+        setBackendError('');
+        setStatusLoading(false);
+        return;
+      }
+
+      setExpressBackendActive(false);
       const ready = await ensureFirebaseInitialized();
       if (!active) return;
       setFirebaseReady(ready);
@@ -167,11 +219,13 @@ export const AdminRouter: React.FC = () => {
       active = false;
       unsubscribe?.();
     };
-  }, [loadAuthStatus]);
+  }, [loadAuthStatus, probeExpressStatus]);
 
-  // Load owners & pending follow-up badge once authenticated & password changed
+  // Load owners & pending follow-up badge once authenticated, password changed & Owner 2FA enabled
   useEffect(() => {
     if (!user || user.mustChangePassword) return;
+    if (isExpressBackendActive() && user.role === 'Owner' && !user.totpEnabled) return;
+
     adminFetch<{ ok: true; owners: { id: string; name: string; email: string; role: string }[] }>(
       '/api/admin/leads'
     )
@@ -298,6 +352,20 @@ export const AdminRouter: React.FC = () => {
     );
   }
 
+  if (isExpressBackendActive() && user.role === 'Owner' && !user.totpEnabled) {
+    return (
+      <AdminAuthScreen
+        mode="totp_setup"
+        currentUser={user}
+        onAuthenticated={(updatedUser) => setUser(updatedUser)}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  const canManageOps = user.role === 'Owner' || user.role === 'Manager';
+  const canViewOps = canManageOps || user.role === 'Read-only';
+
   return (
     <AdminShell
       user={user}
@@ -345,7 +413,31 @@ export const AdminRouter: React.FC = () => {
             />
           }
         />
-        <Route path="/notify" element={<AdminNotifyPage currentUser={user} />} />
+        <Route
+          path="/customers"
+          element={canViewOps ? <AdminCustomersPage currentUser={user} /> : <Navigate to="/admin" replace />}
+        />
+        <Route
+          path="/waitlist"
+          element={canViewOps ? <AdminWaitlistPage currentUser={user} /> : <Navigate to="/admin" replace />}
+        />
+        <Route path="/notify" element={<Navigate to="/admin/waitlist" replace />} />
+        <Route
+          path="/apps"
+          element={canViewOps ? <AdminAppsPage currentUser={user} /> : <Navigate to="/admin" replace />}
+        />
+        <Route
+          path="/health"
+          element={canViewOps ? <AdminHealthPage currentUser={user} /> : <Navigate to="/admin" replace />}
+        />
+        <Route
+          path="/integrations"
+          element={canManageOps ? <AdminIntegrationsPage currentUser={user} /> : <Navigate to="/admin" replace />}
+        />
+        <Route
+          path="/content"
+          element={canViewOps ? <AdminContentPage currentUser={user} /> : <Navigate to="/admin" replace />}
+        />
         <Route
           path="/contact"
           element={
@@ -357,7 +449,10 @@ export const AdminRouter: React.FC = () => {
             />
           }
         />
-        <Route path="/templates" element={<AdminTemplatesPage />} />
+        <Route
+          path="/templates"
+          element={canManageOps ? <AdminTemplatesPage /> : <Navigate to="/admin" replace />}
+        />
         <Route
           path="/users"
           element={

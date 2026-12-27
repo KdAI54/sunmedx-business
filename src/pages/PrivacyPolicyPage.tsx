@@ -4,7 +4,7 @@ import { BUSINESS_INFO } from '../constants/business';
 
 export const PrivacyPolicyPage: React.FC = () => {
   return (
-    <PolicyLayout title="Privacy Policy">
+    <PolicyLayout title="Privacy Policy" slug="privacy-policy">
       <section className="space-y-2">
         <h2 className="text-lg font-bold text-[#1F1F6B] dark:text-white">1. Who We Are</h2>
         <p>

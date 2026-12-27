@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ExternalLink, CheckCircle2 } from 'lucide-react';
 import { BUSINESS_INFO } from '../constants/business';
 import { PortalImage } from '../components/PortalImage';
+import { DigitalSolutionsSection } from '../components/DigitalSolutionsSection';
 
 export const HomePage: React.FC = () => {
   return (
@@ -167,6 +168,9 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Our digital solutions (live from Hub App Registry API) */}
+      <DigitalSolutionsSection />
 
       {/* How It Works */}
       <section className="border-y border-slate-200 bg-white py-14 sm:py-20 dark:border-slate-800 dark:bg-[#0B0E1A]">

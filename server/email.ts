@@ -167,32 +167,42 @@ export async function sendEnquiryAcknowledgement(lead: {
     .prepare('SELECT subject, body FROM email_templates WHERE template_key = ?')
     .get('acknowledgement') as { subject: string; body: string } | undefined;
 
+  const settings = db
+    .prepare('SELECT brand_name, legal_entity, support_hours FROM business_settings WHERE id = 1')
+    .get() as { brand_name: string; legal_entity: string; support_hours: string } | undefined;
+  const brandName = settings?.brand_name || 'SunMedX';
+  const legalEntity = settings?.legal_entity || 'R K Enterprises';
+  const supportHours = settings?.support_hours || 'Mon–Sat 10:00 AM–6:00 PM IST';
+
   const vars = {
     referenceId: lead.id,
     hospital: lead.hospital,
     contactName: lead.contactName,
     enquiryType: lead.enquiryType,
     modelAndQuantity: lead.modelAndQuantity || 'your requested items',
+    brandName,
+    legalEntity,
+    supportHours,
   };
 
   const subject = interpolateTemplate(
-    tpl?.subject || 'We received your SunMedX enquiry ({{referenceId}})',
+    tpl?.subject || `We received your ${brandName} enquiry ({{referenceId}})`,
     vars
   );
   const bodyText = interpolateTemplate(
     tpl?.body ||
-      'Dear {{contactName}},\n\nThank you for contacting SunMedX regarding {{enquiryType}} for {{hospital}}. We will reply within one working day.\n\nRegards,\nSunMedX Team',
+      `Dear {{contactName}},\n\nThank you for contacting ${brandName} regarding {{enquiryType}} for {{hospital}}. We will reply within one working day.\n\nRegards,\n${brandName} Team`,
     vars
   );
 
   const html = `
     <div style="font-family: Arial, sans-serif; color: #0f172a; max-width: 600px;">
       <div style="border-bottom: 3px solid #1F1F6B; padding-bottom: 12px; margin-bottom: 16px;">
-        <strong style="font-size: 18px; color: #1F1F6B;">SunMed<span style="color: #D9232D;">X</span></strong>
+        <strong style="font-size: 18px; color: #1F1F6B;">${escapeHtml(brandName)}</strong>
       </div>
       ${textToHtmlParagraphs(bodyText)}
       <p style="margin-top: 20px; font-size: 12px; color: #64748b;">
-        Sent on ${escapeHtml(formatIstDateTime())}
+        ${escapeHtml(brandName)} is a brand of ${escapeHtml(legalEntity)} · ${escapeHtml(supportHours)} · Sent on ${escapeHtml(formatIstDateTime())}
       </p>
     </div>
   `;

@@ -1,9 +1,10 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { BUSINESS_INFO } from '../constants/business';
+import { useHubPublic } from '../lib/hubPublic';
 import { SunMedXLogo } from './SunMedXLogo';
 
 export const Footer: React.FC = () => {
+  const { settings } = useHubPublic();
   return (
     <footer className="border-t border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-[#080B14] dark:text-slate-300">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
@@ -19,27 +20,27 @@ export const Footer: React.FC = () => {
             <dl className="space-y-1.5 text-sm">
               <div>
                 <dt className="inline font-semibold text-slate-900 dark:text-slate-100">Legal Entity: </dt>
-                <dd className="inline">{BUSINESS_INFO.legalName}</dd>
+                <dd className="inline">{settings.legal_entity}</dd>
               </div>
               <div>
                 <dt className="inline font-semibold text-slate-900 dark:text-slate-100">GST Number: </dt>
-                <dd className="inline font-mono text-xs">{BUSINESS_INFO.gstNumber}</dd>
+                <dd className="inline font-mono text-xs">{settings.gst_number}</dd>
               </div>
               <div>
                 <dt className="inline font-semibold text-slate-900 dark:text-slate-100">Address: </dt>
-                <dd className="inline">{BUSINESS_INFO.address}</dd>
+                <dd className="inline">{settings.address}</dd>
               </div>
               <div>
                 <dt className="inline font-semibold text-slate-900 dark:text-slate-100">Phone / WhatsApp: </dt>
-                <dd className="inline">{BUSINESS_INFO.phone}</dd>
+                <dd className="inline">{settings.phone}</dd>
               </div>
               <div>
                 <dt className="inline font-semibold text-slate-900 dark:text-slate-100">Email: </dt>
-                <dd className="inline">{BUSINESS_INFO.email}</dd>
+                <dd className="inline">{settings.email}</dd>
               </div>
               <div>
                 <dt className="inline font-semibold text-slate-900 dark:text-slate-100">Support Hours: </dt>
-                <dd className="inline">{BUSINESS_INFO.supportHours}</dd>
+                <dd className="inline">{settings.support_hours}</dd>
               </div>
             </dl>
           </div>
@@ -114,17 +115,14 @@ export const Footer: React.FC = () => {
         </div>
 
         <div className="mt-10 flex flex-col gap-3 border-t border-slate-200 pt-6 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:text-slate-400">
-          <p>© {new Date().getFullYear()} {BUSINESS_INFO.legalName}. All rights reserved.</p>
+          <div className="space-y-0.5">
+            <p>© {new Date().getFullYear()} {settings.legal_entity}. All rights reserved.</p>
+            <p className="font-medium text-slate-600 dark:text-slate-300">
+              {settings.brand_name} is a brand of {settings.legal_entity}
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <span>Quote-based biomedical portal for Indian hospitals · All times in IST</span>
-            <span aria-hidden="true">·</span>
-            <Link
-              to="/admin"
-              rel="nofollow"
-              className="hover:text-[#D9232D] transition-colors"
-            >
-              Team Login
-            </Link>
           </div>
         </div>
       </div>

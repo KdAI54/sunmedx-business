@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, Lock, LogOut, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertCircle, Check, CheckCircle2, Copy, Lock, LogOut, ShieldCheck } from 'lucide-react';
 import { SunMedXLogo } from '../components/SunMedXLogo';
-import { adminFetch, type AdminUser } from './adminApi';
+import { adminFetch, isExpressBackendActive, type AdminUser } from './adminApi';
 import { PasswordInput } from './PasswordInput';
 import {
   resolveFirebaseAdminUser,
@@ -12,7 +12,7 @@ import {
 import { isFirebaseConfigured } from '../lib/firebase';
 
 interface AdminAuthScreenProps {
-  mode: 'bootstrap' | 'login' | 'force_password_change' | 'access_denied';
+  mode: 'bootstrap' | 'login' | 'force_password_change' | 'totp_setup' | 'access_denied';
   currentUser?: AdminUser | null;
   signedInEmail?: string;
   emailVerified?: boolean;
@@ -32,16 +32,37 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
   onAccessDenied,
   onLogout,
 }) => {
+  const useFirebaseAuth = !isExpressBackendActive() && isFirebaseConfigured;
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [totpChallengeToken, setTotpChallengeToken] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [totpSecret, setTotpSecret] = useState('');
+  const [totpUri, setTotpUri] = useState('');
+  const [copiedSecret, setCopiedSecret] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [requestSent, setRequestSent] = useState(pendingRequested);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (mode !== 'totp_setup') return;
+    setErrorMsg('');
+    adminFetch<{ ok: true; secret: string; otpauthUri: string }>('/api/admin/2fa/setup', {
+      method: 'POST',
+    })
+      .then((res) => {
+        setTotpSecret(res.secret);
+        setTotpUri(res.otpauthUri);
+      })
+      .catch((err) => {
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to start 2FA setup.');
+      });
+  }, [mode]);
 
   async function handleGoogleSignIn() {
     setErrorMsg('');
@@ -81,13 +102,44 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
     }
   }
 
+  async function handleCopySecret() {
+    if (!totpSecret) return;
+    try {
+      await navigator.clipboard.writeText(totpSecret);
+      setCopiedSecret(true);
+      window.setTimeout(() => setCopiedSecret(false), 2000);
+    } catch {
+      // Ignore clipboard failures in restricted frames
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg('');
     setSubmitting(true);
 
     try {
-      if (isFirebaseConfigured && mode === 'login') {
+      if (mode === 'totp_setup') {
+        const res = await adminFetch<{ ok: true; user: AdminUser }>('/api/admin/2fa/enable', {
+          method: 'POST',
+          body: JSON.stringify({ code: totpCode.trim() }),
+        });
+        onAuthenticated(res.user);
+        return;
+      }
+
+      if (totpChallengeToken) {
+        const res = await adminFetch<{ ok: true; user: AdminUser }>('/api/admin/login/verify-2fa', {
+          method: 'POST',
+          body: JSON.stringify({ challengeToken: totpChallengeToken, code: totpCode.trim() }),
+        });
+        setTotpChallengeToken('');
+        setTotpCode('');
+        onAuthenticated(res.user);
+        return;
+      }
+
+      if (useFirebaseAuth && mode === 'login') {
         const fbUser = await signInAdminWithEmail(email, password);
         const resolved = await resolveFirebaseAdminUser(fbUser);
         if (resolved.user) {
@@ -109,11 +161,23 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
         });
         onAuthenticated(res.user);
       } else if (mode === 'login') {
-        const res = await adminFetch<{ ok: true; user: AdminUser }>('/api/admin/login', {
+        const res = await adminFetch<{
+          ok: true;
+          requiresTotp?: boolean;
+          challengeToken?: string;
+          user?: AdminUser;
+        }>('/api/admin/login', {
           method: 'POST',
           body: JSON.stringify({ email, password }),
         });
-        onAuthenticated(res.user);
+        if (res.requiresTotp && res.challengeToken) {
+          setTotpChallengeToken(res.challengeToken);
+          setTotpCode('');
+          return;
+        }
+        if (res.user) {
+          onAuthenticated(res.user);
+        }
       } else if (mode === 'force_password_change') {
         if (newPassword !== confirmPassword) {
           throw new Error('New passwords do not match.');
@@ -207,6 +271,8 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
     );
   }
 
+  const isTotpVerify = Boolean(totpChallengeToken);
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12 dark:bg-[#0B0E1A]">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8 dark:border-slate-800 dark:bg-[#121629]">
@@ -223,14 +289,22 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
             ? 'First-Run Owner Setup'
             : mode === 'force_password_change'
             ? 'Change Initial Password'
+            : mode === 'totp_setup'
+            ? 'Set Up Two-Factor Auth (2FA)'
+            : isTotpVerify
+            ? 'Verify Authenticator Code'
             : 'Admin Sign In'}
         </h1>
         <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
           {mode === 'bootstrap'
-            ? 'Create the initial Owner account for the SunMedX admin dashboard. This setup locks permanently once created.'
+            ? 'Create the initial Owner account for the SunMedX Hub dashboard. This setup locks permanently once created.'
             : mode === 'force_password_change'
             ? `Signed in as ${currentUser?.email}. Set a new personal password (minimum 10 characters) before continuing.`
-            : isFirebaseConfigured
+            : mode === 'totp_setup'
+            ? 'Two-factor authentication (TOTP) is required for Owner accounts. Add the key below to Google Authenticator, Authy, or 1Password, then enter the 6-digit code.'
+            : isTotpVerify
+            ? 'Enter the 6-digit code from your authenticator app to complete sign in.'
+            : useFirebaseAuth
             ? 'Sign in with your authorized SunMedX Google account (or Email & Password if enabled in Firebase).'
             : 'Sign in with your SunMedX team email and password. Sessions expire after 8 hours.'}
         </p>
@@ -245,7 +319,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
           </div>
         )}
 
-        {isFirebaseConfigured && mode === 'login' && (
+        {useFirebaseAuth && mode === 'login' && !isTotpVerify && (
           <div className="mt-6 space-y-4">
             <button
               type="button"
@@ -284,7 +358,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className={`${isFirebaseConfigured && mode === 'login' ? 'mt-2' : 'mt-6'} space-y-4`}>
+        <form onSubmit={handleSubmit} className={`${useFirebaseAuth && mode === 'login' && !isTotpVerify ? 'mt-2' : 'mt-6'} space-y-4`}>
           {mode === 'bootstrap' && (
             <div>
               <label htmlFor="admin-name" className="block text-sm font-medium text-slate-800 dark:text-slate-200">
@@ -302,7 +376,7 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
             </div>
           )}
 
-          {(mode === 'bootstrap' || mode === 'login') && (
+          {(mode === 'bootstrap' || (mode === 'login' && !isTotpVerify)) && (
             <>
               <div>
                 <label htmlFor="admin-email" className="block text-sm font-medium text-slate-800 dark:text-slate-200">
@@ -336,6 +410,54 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 />
               </div>
             </>
+          )}
+
+          {mode === 'totp_setup' && (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/60">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Setup Key (Base32)
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopySecret}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  {copiedSecret ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedSecret ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <p className="break-all font-mono text-sm font-bold tracking-wider text-[#1F1F6B] dark:text-white">
+                {totpSecret || 'Generating secret...'}
+              </p>
+              {totpUri && (
+                <p className="break-all font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                  {totpUri}
+                </p>
+              )}
+            </div>
+          )}
+
+          {(mode === 'totp_setup' || isTotpVerify) && (
+            <div>
+              <label htmlFor="totp-code" className="block text-sm font-medium text-slate-800 dark:text-slate-200">
+                6-Digit Authenticator Code
+              </label>
+              <input
+                id="totp-code"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                className={`${inputClass} font-mono text-lg tracking-widest`}
+              />
+            </div>
           )}
 
           {mode === 'force_password_change' && (
@@ -397,11 +519,29 @@ export const AdminAuthScreen: React.FC<AdminAuthScreenProps> = ({
                 ? 'Create Owner Account'
                 : mode === 'force_password_change'
                 ? 'Update Password & Continue'
+                : mode === 'totp_setup'
+                ? 'Enable 2FA & Enter Hub'
+                : isTotpVerify
+                ? 'Verify Code & Sign In'
                 : 'Sign In to Dashboard'}
             </span>
           </button>
 
-          {mode === 'force_password_change' && onLogout && (
+          {isTotpVerify && (
+            <button
+              type="button"
+              onClick={() => {
+                setTotpChallengeToken('');
+                setTotpCode('');
+                setErrorMsg('');
+              }}
+              className="w-full text-center text-xs font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+            >
+              Back to password sign in
+            </button>
+          )}
+
+          {(mode === 'force_password_change' || mode === 'totp_setup') && onLogout && (
             <button
               type="button"
               onClick={onLogout}

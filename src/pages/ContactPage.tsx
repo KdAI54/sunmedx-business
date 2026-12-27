@@ -1,9 +1,11 @@
 import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { BUSINESS_INFO, ENQUIRY_TYPES, type EnquiryType } from '../constants/business';
+import { ENQUIRY_TYPES, type EnquiryType } from '../constants/business';
+import { useHubPublic } from '../lib/hubPublic';
 import { EnquiryForm } from '../components/EnquiryForm';
 
 export const ContactPage: React.FC = () => {
+  const { settings } = useHubPublic();
   const [searchParams] = useSearchParams();
   const typeParam = searchParams.get('type') as EnquiryType | null;
   const defaultType: EnquiryType =
@@ -36,34 +38,34 @@ export const ContactPage: React.FC = () => {
               <dl className="mt-5 space-y-4 text-sm">
                 <div>
                   <dt className="font-semibold text-slate-900 dark:text-slate-100">Legal Name</dt>
-                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{BUSINESS_INFO.legalName}</dd>
+                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{settings.legal_entity}</dd>
                 </div>
                 <div>
                   <dt className="font-semibold text-slate-900 dark:text-slate-100">Registered Address</dt>
-                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{BUSINESS_INFO.address}</dd>
+                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{settings.address}</dd>
                 </div>
                 <div>
                   <dt className="font-semibold text-slate-900 dark:text-slate-100">Email</dt>
-                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{BUSINESS_INFO.email}</dd>
+                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{settings.email}</dd>
                 </div>
                 <div>
                   <dt className="font-semibold text-slate-900 dark:text-slate-100">Phone / WhatsApp</dt>
-                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{BUSINESS_INFO.phone}</dd>
+                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{settings.phone}</dd>
                 </div>
                 <div>
                   <dt className="font-semibold text-slate-900 dark:text-slate-100">GST Number</dt>
-                  <dd className="mt-0.5 font-mono text-xs text-slate-600 dark:text-slate-300">{BUSINESS_INFO.gstNumber}</dd>
+                  <dd className="mt-0.5 font-mono text-xs text-slate-600 dark:text-slate-300">{settings.gst_number}</dd>
                 </div>
                 <div>
                   <dt className="font-semibold text-slate-900 dark:text-slate-100">Support Hours</dt>
-                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{BUSINESS_INFO.supportHours}</dd>
+                  <dd className="mt-0.5 text-slate-600 dark:text-slate-300">{settings.support_hours}</dd>
                 </div>
               </dl>
 
               <div className="mt-6 border-t border-slate-200 pt-5 text-sm text-slate-700 dark:border-slate-800 dark:text-slate-300">
                 <p className="font-semibold text-[#1F1F6B] dark:text-white">Billing Queries</p>
                 <p className="mt-1">
-                  All billing and GST invoice queries sent to {BUSINESS_INFO.billingEmail} are resolved within 7 working days.
+                  All billing and GST invoice queries sent to {settings.billing_email} are resolved within 7 working days.
                 </p>
               </div>
             </div>

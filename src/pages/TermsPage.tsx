@@ -4,7 +4,7 @@ import { BUSINESS_INFO } from '../constants/business';
 
 export const TermsPage: React.FC = () => {
   return (
-    <PolicyLayout title="Terms & Conditions">
+    <PolicyLayout title="Terms & Conditions" slug="terms-and-conditions">
       <section className="space-y-2">
         <h2 className="text-lg font-bold text-[#1F1F6B] dark:text-white">1. Portal Scope</h2>
         <p>

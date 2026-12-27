@@ -1,6 +1,6 @@
 import React from 'react';
 import { Printer, X } from 'lucide-react';
-import { BUSINESS_INFO } from '../constants/business';
+import { useHubPublic } from '../lib/hubPublic';
 import { SunMedXLogo } from '../components/SunMedXLogo';
 import { formatInr, formatIstDateTimeShort, type QuoteItem, type QuoteRecord } from './adminApi';
 
@@ -10,6 +10,7 @@ interface QuotePrintModalProps {
 }
 
 export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({ quote, onClose }) => {
+  const { settings } = useHubPublic();
   let items: QuoteItem[] = [];
   try {
     items = JSON.parse(quote.items_json || '[]');
@@ -51,10 +52,10 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({ quote, onClose
             <div>
               <SunMedXLogo />
               <div className="mt-3 space-y-0.5 text-xs text-slate-600">
-                <p className="font-semibold text-slate-900">{BUSINESS_INFO.legalName}</p>
-                <p>{BUSINESS_INFO.address}</p>
-                <p>GSTIN: <span className="font-mono">{BUSINESS_INFO.gstNumber}</span></p>
-                <p>Phone: {BUSINESS_INFO.phone} · Email: {BUSINESS_INFO.email}</p>
+                <p className="font-semibold text-slate-900">{settings.legal_entity}</p>
+                <p>{settings.address}</p>
+                <p>GSTIN: <span className="font-mono">{settings.gst_number}</span></p>
+                <p>Phone: {settings.phone} · Email: {settings.email}</p>
               </div>
             </div>
 
@@ -133,7 +134,7 @@ export const QuotePrintModal: React.FC<QuotePrintModalProps> = ({ quote, onClose
           )}
 
           <p className="border-t border-slate-200 pt-4 text-xs text-slate-500">
-            Quote-based commercial proposal · Support hours: {BUSINESS_INFO.supportHours} · Billing queries resolved within 7 working days ({BUSINESS_INFO.billingEmail}).
+            Quote-based commercial proposal · {settings.brand_name} is a brand of {settings.legal_entity} · Support hours: {settings.support_hours} · Billing queries resolved within 7 working days ({settings.billing_email}).
           </p>
         </div>
       </div>

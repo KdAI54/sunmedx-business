@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Copy, ExternalLink } from 'lucide-react';
-import { adminFetch, type AdminUser } from './adminApi';
+import { adminFetch, type AdminUser, type BusinessSettings } from './adminApi';
 import { PasswordInput } from './PasswordInput';
 
 interface PortalConfigStatus {
   emailProvider: string;
   leadAlertConfigured: boolean;
+  connectConfigured?: boolean;
   demoSeedingEnabled: boolean;
   sessionTimeoutHours: number;
   lockoutPolicy: string;
@@ -37,6 +38,18 @@ const CLOUDFLARE_ENV_SPECS: EnvVarSpec[] = [
     category: 'Server Secret',
     purpose: 'Random 32+ character signing key for 8-hour HttpOnly admin session cookies.',
     example: '<random-32-plus-char-string>',
+  },
+  {
+    key: 'CONNECT_API_URL',
+    category: 'Server Config',
+    purpose: 'Base URL for SunMedX Connect messaging gateway (email, WhatsApp, SMS).',
+    example: 'https://connect.sunmedx.com/api',
+  },
+  {
+    key: 'CONNECT_API_KEY',
+    category: 'Server Secret',
+    purpose: 'Server-side API key used to authenticate outbound messages to Connect.',
+    example: '<connect-api-key>',
   },
   {
     key: 'LEAD_ALERT_TO_EMAIL',
@@ -114,6 +127,20 @@ const CLOUDFLARE_ENV_SPECS: EnvVarSpec[] = [
 
 export const AdminSettingsPage: React.FC<{ currentUser: AdminUser }> = ({ currentUser }) => {
   const [config, setConfig] = useState<PortalConfigStatus | null>(null);
+  const [biz, setBiz] = useState<BusinessSettings>({
+    brand_name: 'SunMedX',
+    legal_entity: 'R K Enterprises',
+    gst_number: '',
+    address: '',
+    phone: '',
+    email: '',
+    billing_email: '',
+    jurisdiction: '',
+    support_hours: 'Mon–Sat 10:00 AM–6:00 PM IST',
+  });
+  const [savingBiz, setSavingBiz] = useState(false);
+  const [bizMsg, setBizMsg] = useState('');
+  const [bizError, setBizError] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -126,7 +153,34 @@ export const AdminSettingsPage: React.FC<{ currentUser: AdminUser }> = ({ curren
     adminFetch<{ ok: true; config: PortalConfigStatus }>('/api/admin/settings')
       .then((res) => setConfig(res.config))
       .catch(() => {});
+    adminFetch<{ ok: true; settings: BusinessSettings }>('/api/admin/business-settings')
+      .then((res) => {
+        if (res.settings) setBiz(res.settings);
+      })
+      .catch(() => {});
   }, []);
+
+  async function handleSaveBusinessSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingBiz(true);
+    setBizMsg('');
+    setBizError('');
+    try {
+      const res = await adminFetch<{ ok: true; settings: BusinessSettings }>(
+        '/api/admin/business-settings',
+        {
+          method: 'PUT',
+          body: JSON.stringify(biz),
+        }
+      );
+      if (res.settings) setBiz(res.settings);
+      setBizMsg('Business settings saved. Footer, Contact, policies, quotes, and emails read from this single source of truth.');
+    } catch (err) {
+      setBizError(err instanceof Error ? err.message : 'Unable to save business settings.');
+    } finally {
+      setSavingBiz(false);
+    }
+  }
 
   async function handleChangePassword(e: React.FormEvent) {
     e.preventDefault();
@@ -171,11 +225,163 @@ export const AdminSettingsPage: React.FC<{ currentUser: AdminUser }> = ({ curren
   return (
     <div className="space-y-8 max-w-4xl">
       <div>
-        <h1 className="text-2xl font-bold text-[#1F1F6B] dark:text-white">Settings</h1>
+        <h1 className="text-2xl font-bold text-[#1F1F6B] dark:text-white">Business &amp; Hub Settings</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Manage your account security and review portal notification and Cloudflare deployment variables.
+          Single source of truth for SunMedX legal identity, contact details, security, Connect messaging, and deployment variables.
         </p>
       </div>
+
+      {/* Business Settings (Single Source of Truth) */}
+      <form
+        onSubmit={handleSaveBusinessSettings}
+        className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#121629]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold text-[#1F1F6B] dark:text-white">
+              Business Identity (Single Source of Truth)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Footer line renders as &ldquo;{biz.brand_name} is a brand of {biz.legal_entity}&rdquo;.
+            </p>
+          </div>
+          {currentUser.role !== 'Owner' && (
+            <span className="text-xs font-medium text-slate-500">Owner edit only</span>
+          )}
+        </div>
+
+        {bizError && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+            {bizError}
+          </div>
+        )}
+        {bizMsg && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+            {bizMsg}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Brand Name
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.brand_name}
+              onChange={(e) => setBiz({ ...biz, brand_name: e.target.value })}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Legal Entity
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.legal_entity}
+              onChange={(e) => setBiz({ ...biz, legal_entity: e.target.value })}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              GST Number
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.gst_number}
+              onChange={(e) => setBiz({ ...biz, gst_number: e.target.value })}
+              className={`${inputClass} font-mono`}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Phone / WhatsApp
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.phone}
+              onChange={(e) => setBiz({ ...biz, phone: e.target.value })}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Contact Email
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.email}
+              onChange={(e) => setBiz({ ...biz, email: e.target.value })}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Billing Email
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.billing_email}
+              onChange={(e) => setBiz({ ...biz, billing_email: e.target.value })}
+              className={inputClass}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Registered Address
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.address}
+              onChange={(e) => setBiz({ ...biz, address: e.target.value })}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Jurisdiction
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.jurisdiction}
+              onChange={(e) => setBiz({ ...biz, jurisdiction: e.target.value })}
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              Support Hours (IST)
+            </label>
+            <input
+              type="text"
+              disabled={currentUser.role !== 'Owner'}
+              value={biz.support_hours}
+              onChange={(e) => setBiz({ ...biz, support_hours: e.target.value })}
+              className={inputClass}
+            />
+          </div>
+        </div>
+
+        {currentUser.role === 'Owner' && (
+          <button
+            type="submit"
+            disabled={savingBiz}
+            className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-[#D9232D] px-5 text-xs font-semibold text-white hover:bg-[#B81C25] disabled:opacity-60"
+          >
+            {savingBiz ? 'Saving...' : 'Save Business Settings'}
+          </button>
+        )}
+      </form>
 
       {/* Password Update */}
       <form
@@ -256,6 +462,12 @@ export const AdminSettingsPage: React.FC<{ currentUser: AdminUser }> = ({ curren
             <div className="flex justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
               <dt className="text-slate-500">Email Provider</dt>
               <dd className="font-semibold">{config.emailProvider}</dd>
+            </div>
+            <div className="flex justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
+              <dt className="text-slate-500">Connect Messaging Gateway</dt>
+              <dd className="font-semibold">
+                {config.connectConfigured ? 'Configured' : 'Not configured (set CONNECT_API_URL & CONNECT_API_KEY)'}
+              </dd>
             </div>
             <div className="flex justify-between border-b border-slate-100 pb-2 dark:border-slate-800">
               <dt className="text-slate-500">Lead Alert Recipient Configured</dt>
